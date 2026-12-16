@@ -27,7 +27,7 @@ aether takes AeroSpace's approach and adds the Hyprland feel within that limit: 
 - **Multiple monitors**: each monitor shows its own workspace, and windows dragged to another monitor join the workspace shown there.
 - **Animations**: windows glide to their new place, and switching workspaces slides them sideways.
 - **Animated gradient border** around the focused window, and optional dimming of the inactive ones.
-- **Menu bar item** with the current workspace and a menu to jump between them, listing the apps on each one.
+- **Menu bar controls** to switch workspaces, focus individual windows, move the focused window and edit settings.
 - **Remembers your layout**: restart aether and every window goes back to its workspace.
 - **New window where you are**: opening an app whose windows are all on other workspaces gives it a new window on the current one, instead of yanking you away. Apps can opt out (Zen does by default).
 - **AeroSpace-compatible config**: bindings use AeroSpace's command names, so you can copy them from `~/.aerospace.toml`.
@@ -62,7 +62,21 @@ To quit, press `alt-shift-semicolon` then `q`, use the menu bar item, or Ctrl-C.
 
 `alt-e`, `alt-f`, `alt-q` and `alt-w` are left out of the workspace keys: `alt-e` opens Finder and `alt-q` quits the focused app.
 
+## Using the menu bar
+
+Open **Aether 3** (the name changes with the current workspace). The checkmark marks the current Aether workspace. Monitor names identify the workspaces on display. **Empty workspaces** lists the other available destinations.
+
+**Focus window** lists windows by workspace, including their app, window ID, title and layout. Choosing a window switches to its workspace if needed. **Move** names the app and ID it will move and keeps you on the current workspace. If focus changes before you choose a destination, Aether cancels the move and shows a message in the menu bar.
+
+Aether workspaces are independent of macOS Spaces. A parked window can still appear on the active Space in a computer-use tool. Focus it through Aether and wait for the window to settle before clicking. Native fullscreen windows are marked **macOS fullscreen** and focusing one can switch Spaces.
+
+**iPhone Mirroring** controls its own size. Aether moves it as a floating window, even when a saved layout or rule requests tiling. Use the app's View menu to change its scale. If the image was already stretched, try **Actual Size** once after starting the updated Aether. Aether has no record of the original aspect ratio.
+
 ## Configuration
+
+Open **Aether > Settings…** to edit the global layout, appearance, motion, window behavior and workspace list. **Add running app** fills in a bundle ID. Press **Cmd+K** to search sections, **Cmd+S** to save and apply, or **Esc** to close. Outside a text field, **1** through **5** select sections and **?** shows shortcuts.
+
+**Apply** validates the configuration and writes only the edited options to the same TOML file used by the CLI. If another editor changed the file, **Reload** reads it again. Workspace list changes take effect on restart. Floating app preferences apply to newly detected windows. Custom key bindings, window rules, monitor assignments and per-workspace overrides remain in the file and are preserved by Settings.
 
 aether reads `~/.config/aether/config.toml` and writes the defaults there on first run. Keys you leave out fall back to the defaults, and a `[mode.<name>.binding]` table replaces that mode's default bindings. Reload with `alt-shift-semicolon` then `esc`.
 
