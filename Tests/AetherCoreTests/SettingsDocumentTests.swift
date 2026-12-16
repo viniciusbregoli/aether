@@ -113,3 +113,26 @@ private func withConfig(_ source: String, _ test: (URL) throws -> Void) throws {
         #expect(try String(contentsOf: file, encoding: .utf8).hasSuffix(" # palette\r\n# untouched\r\n"))
     }
 }
+
+@Test func saveChecksForChangesAfterAConcurrentWriterFinishes() throws {
+    try withConfig("gaps-inner = 5") { file in
+        var form = try SettingsDocument(url: file)
+        form.values[.inner] = ["8"]
+        let writing = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        let external = "gaps-inner = 5\ngaps-outer = 12"
+        DispatchQueue.global().async {
+            defer { finished.signal() }
+            var error: NSError?
+            NSFileCoordinator().coordinate(writingItemAt: file, options: .forReplacing, error: &error) { url in
+                writing.signal()
+                Thread.sleep(forTimeInterval: 0.2)
+                try? external.write(to: url, atomically: true, encoding: .utf8)
+            }
+        }
+        try #require(writing.wait(timeout: .now() + 5) == .success)
+        #expect(throws: ConfigError.self) { try form.save(to: file) }
+        try #require(finished.wait(timeout: .now() + 5) == .success)
+        #expect(try String(contentsOf: file, encoding: .utf8) == external)
+    }
+}
