@@ -52,6 +52,7 @@ final class Window {
     let pid: pid_t
     let bundleId: String
     let ax: AXUIElement
+    let placement = FloatingPlacement()
 
     init(id: CGWindowID, pid: pid_t, bundleId: String, ax: AXUIElement) {
         self.id = id
@@ -72,9 +73,10 @@ final class Window {
         return CGRect(origin: origin, size: size)
     }
 
-    func setPosition(_ point: CGPoint) {
+    @discardableResult
+    func setPosition(_ point: CGPoint) -> Bool {
         var p = point
-        AXUIElementSetAttributeValue(ax, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &p)!)
+        return AXUIElementSetAttributeValue(ax, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &p)!) == .success
     }
 
     func setSize(_ size: CGSize) {
@@ -86,7 +88,10 @@ final class Window {
     /// Size, position, size: the order AeroSpace settled on (its issues #143, #335), wrapped in
     /// turning off AXEnhancedUserInterface, which otherwise makes some apps animate and lag.
     func setFrame(_ r: CGRect) {
-        if appControlsSize(bundleId) { return setPosition(r.origin) }
+        if appControlsSize(bundleId) {
+            setPosition(r.origin)
+            return
+        }
         let app = AXUIElementCreateApplication(pid)
         let enhanced: Bool = app.get("AXEnhancedUserInterface") ?? false
         if enhanced { AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse) }
