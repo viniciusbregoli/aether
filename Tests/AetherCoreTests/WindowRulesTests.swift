@@ -97,3 +97,12 @@ private let ghostty = WindowFacts(appId: "com.mitchellh.ghostty", appName: "Ghos
     #expect(evaluateRules(tiling, for: ghostty, workspace: "1", floating: true).floating == false)
     #expect(evaluateRules([], for: ghostty, workspace: "1", floating: true) == RuleOutcome(floating: true, workspace: "1"))
 }
+
+@Test func mirroringKeepsItsOwnSizeEvenWithAnExplicitTilingRule() throws {
+    let tiling = [try WindowRule(commands: [.floating(false), .moveToWorkspace("3")])]
+    let phone = WindowFacts(appId: "com.apple.ScreenContinuity", appName: "Espelhamento do iPhone", title: "")
+    let outcome = evaluateRules(tiling, for: phone, workspace: "5", floating: false)
+    #expect(outcome == RuleOutcome(floating: true, workspace: "3"))
+    let other = WindowFacts(appId: "com.apple.ScreenContinuity.other", appName: "iPhone Mirroring", title: "")
+    #expect(!evaluateRules(tiling, for: other, workspace: "5", floating: true).floating)
+}

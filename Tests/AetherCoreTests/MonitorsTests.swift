@@ -101,3 +101,29 @@ private let window = CGSize(width: 800, height: 600)
     #expect(slideDistance(for: right, others: [top]) == CGSize(width: 0, height: 1080))
     #expect(slideDistance(for: top, others: [right, below]) == .zero)
 }
+
+@Test func returningMirroringUsesLiveSizeAndNeverInfersAPhoneRatio() {
+    let screen = CGRect(x: 0, y: 33, width: 1322, height: 923)
+    let old = CGRect(x: 10, y: 43, width: 1302, height: 903)
+    let phone = "com.apple.ScreenContinuity"
+    for size in [CGSize(width: 411, height: 903), CGSize(width: 903, height: 411)] {
+        let live = CGRect(origin: CGPoint(x: 1321, y: 955), size: size)
+        let frame = floatingDestination(saved: old, live: live, bundleId: phone, screen: screen)
+        #expect(frame == CGRect(origin: old.origin, size: size))
+        let recovered = floatingDestination(saved: nil, live: live, bundleId: phone, screen: screen)
+        #expect(recovered?.midX == screen.midX && recovered?.size == size)
+        #expect(floatingDestination(saved: old, live: live, bundleId: "other", screen: screen) == old)
+    }
+    #expect(floatingDestination(saved: old, live: nil, bundleId: phone, screen: screen) == nil)
+}
+
+@Test func rotatedMirroringStaysWithinTheDestinationWithoutScaling() {
+    let screen = CGRect(x: -1200, y: 32, width: 1200, height: 950)
+    let portrait = CGRect(x: -550, y: 42, width: 411, height: 903)
+    let landscape = CGRect(x: -1, y: 981, width: 903, height: 411)
+    let frame = floatingDestination(saved: portrait, live: landscape, bundleId: "com.apple.ScreenContinuity", screen: screen)
+    #expect(frame == CGRect(x: -903, y: 42, width: 903, height: 411))
+    let small = CGRect(x: 0, y: 32, width: 1100, height: 720)
+    let tall = floatingDestination(saved: portrait, live: portrait, bundleId: "com.apple.ScreenContinuity", screen: small)
+    #expect(tall?.minY == small.minY && tall?.size == portrait.size)
+}

@@ -71,6 +71,11 @@ public func parseRuleCommand(_ command: String, workspaces: [String]) throws -> 
     }
 }
 
+/// Mirroring advertises a writable AXSize, but arbitrary tile sizes can stretch the phone image.
+public func appControlsSize(_ bundleId: String) -> Bool {
+    bundleId == "com.apple.ScreenContinuity"
+}
+
 /// The first matching rule applies and stops the walk unless it sets `check-further-callbacks`.
 /// `if.workspace` sees the workspace as earlier rules left it.
 public func evaluateRules(_ rules: [WindowRule], for window: WindowFacts, workspace: String, floating: Bool) -> RuleOutcome {
@@ -84,6 +89,7 @@ public func evaluateRules(_ rules: [WindowRule], for window: WindowFacts, worksp
         }
         if !rule.checkFurtherCallbacks { break }
     }
+    if appControlsSize(window.appId) { outcome.floating = true }
     return outcome
 }
 

@@ -8,6 +8,10 @@ final class Hotkeys {
     private var modes: [String: [String: () -> Void]] = [:]
     private var actions: [UInt32: () -> Void] = [:]
     private var refs: [EventHotKeyRef] = []
+    private var activeMode = ""
+    var editingSettings = false {
+        didSet { if oldValue != editingSettings { activate(activeMode) } }
+    }
 
     private init() {
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
@@ -31,6 +35,7 @@ final class Hotkeys {
     }
 
     func activate(_ mode: String) {
+        activeMode = mode
         refs.forEach { UnregisterEventHotKey($0) }
         refs.removeAll()
         actions.removeAll()
@@ -39,6 +44,8 @@ final class Hotkeys {
                 print("aether: can't parse binding '\(binding)'")
                 continue
             }
+            // Service mode binds bare letters and Backspace. They must reach the field editor.
+            if editingSettings && modifiers & (cmdKey | optionKey | controlKey) == 0 { continue }
             let id = UInt32(actions.count + 1)
             var ref: EventHotKeyRef?
             let status = RegisterEventHotKey(UInt32(keyCode), UInt32(modifiers), EventHotKeyID(signature: OSType(0x6165_7468), id: id),

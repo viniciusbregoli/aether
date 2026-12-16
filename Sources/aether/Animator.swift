@@ -30,6 +30,7 @@ final class Animator: NSObject {
     var onFrame: ((CGWindowID, CGRect) -> Void)?
 
     func isAnimating(_ id: CGWindowID) -> Bool { animations[id] != nil }
+    func target(of id: CGWindowID) -> CGRect? { animations[id]?.to }
 
     /// `from` pre-positions the window (used for slide-ins); nil starts from where it is now.
     /// A new animation on the same window replaces the old one and drops its completion.

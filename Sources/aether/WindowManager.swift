@@ -43,7 +43,6 @@ final class WindowManager {
     private var leftFullscreen = FocusHold()
     private var floating: Set<CGWindowID> = []
     private var parked: Set<CGWindowID> = []
-    private var floatingFrames: [CGWindowID: CGRect] = [:]
     private var lastFocus: [Int: CGWindowID] = [:]
     private var observers: [pid_t: AXObserver] = [:]
     /// App notifications refused while the app was starting up, asked for again on each scan.
@@ -72,6 +71,7 @@ final class WindowManager {
     private let border = Border()
     private let dimmer = Dimmer()
     private let tray = Tray()
+    private var settingsWindow: SettingsWindow?
     private let anchor = Anchor()
     /// Cached so per-frame border updates don't cost AX round trips.
     private var borderTarget: CGWindowID?
@@ -81,6 +81,8 @@ final class WindowManager {
     private var pointerCheckScheduled = false
 
     private init() {
+        tray.snapshot = { [unowned self] in traySnapshot() }
+        tray.perform = { [unowned self] in performTrayAction($0) }
         animator.onFrame = { [unowned self] id, frame in
             if id == borderTarget { border.show(around: frame, within: screenRect, above: id, reorder: false) }
             if config.dimInactive > 0 {
@@ -208,9 +210,10 @@ final class WindowManager {
     }
 
     private func focusWindowUnderPointer() {
-        guard config.focusFollowsMouse, NSEvent.pressedMouseButtons == 0, !isScreenLocked,
+        guard config.focusFollowsMouse, !tray.tracking, settingsWindow?.isKeyWindow != true, NSEvent.pressedMouseButtons == 0, !isScreenLocked,
               let info = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] else { return }
         let mouse = NSEvent.mouseLocation
+        if let window = settingsWindow, window.isVisible, window.frame.contains(mouse) { return }
         let point = CGPoint(x: mouse.x, y: (NSScreen.screens.first?.frame.height ?? 0) - mouse.y)
         let stack = info.compactMap { entry -> ScreenWindow? in
             guard let id = entry[kCGWindowNumber as String] as? UInt32, let pid = entry[kCGWindowOwnerPID as String] as? Int32,
@@ -318,6 +321,7 @@ final class WindowManager {
         for id in gone {
             animator.cancel(id)
             reportedFrames[id] = nil
+            windows[id]?.placement.cancel()
         }
         let now = ProcessInfo.processInfo.systemUptime
         for id in exitedFullscreen { leftFullscreen.hold(id, until: now + 1.5) }
@@ -423,17 +427,11 @@ final class WindowManager {
     /// Applies `floating-apps`, then the window rules, to a window that just appeared. Returns
     /// whether it floats and the workspace index it lands on.
     private func classify(_ window: Window) -> (floating: Bool, workspace: Int) {
-        var isFloating = config.floatingApps.contains(window.bundleId)
-        var target = current
-        if !config.windowRules.isEmpty {
-            let facts = WindowFacts(appId: window.bundleId,
-                                    appName: NSRunningApplication(processIdentifier: window.pid)?.localizedName ?? "",
-                                    title: window.ax.get(kAXTitleAttribute) ?? "")
-            let outcome = evaluateRules(config.windowRules, for: facts, workspace: config.workspaces[current], floating: isFloating)
-            isFloating = outcome.floating
-            target = config.workspaces.firstIndex(of: outcome.workspace) ?? current
-        }
-        return (isFloating || !window.ax.isSettable(kAXSizeAttribute), target)
+        let facts = WindowFacts(appId: window.bundleId, appName: config.windowRules.isEmpty ? "" : appName(window),
+                                title: config.windowRules.isEmpty ? "" : window.key.title)
+        let outcome = evaluateRules(config.windowRules, for: facts, workspace: currentName,
+                                    floating: config.floatingApps.contains(window.bundleId))
+        return (outcome.floating || !window.ax.isSettable(kAXSizeAttribute), config.workspaces.firstIndex(of: outcome.workspace) ?? current)
     }
 
     private func register(_ window: Window) -> Window {
@@ -478,7 +476,7 @@ final class WindowManager {
     }
 
     private var focusedId: CGWindowID? {
-        // AX requests to our own process can hang (AeroSpace hit this), and aether has no windows.
+        // AX requests to our own process can hang (AeroSpace hit this), and aether doesn't tile itself.
         guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid() else { return nil }
         let window: AXUIElement? = AXUIElementCreateApplication(app.processIdentifier).get(kAXFocusedWindowAttribute)
         return window?.windowId
@@ -632,8 +630,18 @@ final class WindowManager {
             for (id, frame) in zip(tiled(in: ws), tiledFrames(of: ws)) where id != dragging {
                 place(id, fullscreen.contains(id) ? area : frame, offset)
             }
-            for id in workspaces[ws] where floating.contains(id) && parked.contains(id) {
-                if let frame = floatingFrames[id] { place(id, fitted(frame, in: screen(ws)), offset) }
+            for id in workspaces[ws] where floating.contains(id) && parked.contains(id) && !nativeFullscreen.contains(id) {
+                guard let window = windows[id], !window.placement.pending else { continue }
+                window.placement.request(bundleId: window.bundleId, restoring: true, screen: { [self] in
+                    guard !isScreenLocked, workspace(of: id) == ws, floating.contains(id), parked.contains(id),
+                          !nativeFullscreen.contains(id) else { return nil }
+                    return monitor(showing: ws)?.visible
+                }, live: { window.frame }, place: { [self] frame in
+                    place(id, frame, offset)
+                    // A deferred placement missed the original layout's focus and overlay updates.
+                    if window.placement.pending { scheduleRefresh() }
+                    return true
+                })
             }
         }
 
@@ -644,6 +652,7 @@ final class WindowManager {
             for id in ws where !nativeFullscreen.contains(id) {
                 guard let window = windows[id] else { continue }
                 if parked.contains(id) {
+                    if window.placement.pending { window.placement.cancel() }
                     let frame = window.frame
                     if needsParking(frame: frame, monitors: screens, isAnimating: animator.isAnimating(id)), let frame, let home {
                         window.setPosition(parkingSpot(for: frame.size, on: home))
@@ -651,7 +660,7 @@ final class WindowManager {
                     continue
                 }
                 let frame = window.frame
-                if floating.contains(id) { floatingFrames[id] = frame }
+                if floating.contains(id) { window.placement.park(live: frame, animationTarget: animator.target(of: id)) }
                 parked.insert(id)
                 guard let home else { continue }
                 let spot = parkingSpot(for: frame?.size ?? .zero, on: home)
@@ -673,29 +682,53 @@ final class WindowManager {
         AetherCore.parkingSpot(size: size, monitor: monitor.visible, others: monitors.filter { $0.id != monitor.id }.map(\.frame))
     }
 
-    /// A floating window keeps its frame on its monitor; on another one it is centered there.
-    private func fitted(_ frame: CGRect, in screen: CGRect) -> CGRect {
-        screen.contains(CGPoint(x: frame.midX, y: frame.midY)) ? frame : CGRect(origin: centered(frame.size, in: screen), size: frame.size)
-    }
-
     private func centered(_ size: CGSize, in screen: CGRect) -> CGPoint {
         CGPoint(x: screen.midX - size.width / 2, y: screen.midY - size.height / 2)
     }
 
+    private var visibleFocus: CGWindowID? {
+        guard let id = focusedId, workspace(of: id) == current, !parked.contains(id) else { return nil }
+        return id
+    }
+
     private func updateTray() {
-        // One lookup per process: an app with many windows would otherwise be resolved once per window.
-        var names: [pid_t: String] = [:]
-        func name(of window: Window) -> String {
-            if let known = names[window.pid] { return known }
-            let found = appName(window)
-            names[window.pid] = found
-            return found
+        let focus = visibleFocus.flatMap { windows[$0] }.map { "focused \(appName($0)) #\($0.id)" }
+        tray.update(current: currentName, mode: mode, count: workspaces[current].count, focus: focus)
+    }
+
+    private func traySnapshot() -> TraySnapshot {
+        let entries = workspaces.indices.map { ws in
+            let items = workspaces[ws].compactMap { id -> TrayWindow? in
+                guard let window = windows[id] else { return nil }
+                let layout: String
+                if nativeFullscreen.contains(id) { layout = "macOS fullscreen" }
+                else if appControlsSize(window.bundleId) { layout = "App-sized" }
+                else if floating.contains(id) { layout = "Floating" }
+                else if fullscreen.contains(id) { layout = "Aether fullscreen" }
+                else { layout = layoutKind(of: ws).rawValue }
+                return TrayWindow(id: id, app: appName(window), title: window.key.title, layout: layout)
+            }
+            return TrayWorkspace(name: config.workspaces[ws], monitor: monitor(showing: ws)?.name, windows: items)
         }
-        let occupied = config.workspaces.indices.filter { !workspaces[$0].isEmpty || $0 == current }.map { index in
-            (name: config.workspaces[index], apps: workspaces[index].compactMap { windows[$0].map(name(of:)) })
+        return TraySnapshot(workspaces: entries, current: currentName, focused: visibleFocus, mode: mode)
+    }
+
+    private func performTrayAction(_ action: TrayAction) {
+        guard !isScreenLocked else { return }
+        switch action {
+        case .workspace(let name): execute(.workspace(name))
+        case .focus(let id):
+            guard let ws = workspace(of: id) else { return tray.report("Window closed") }
+            if ws == current { focus(id) } else { switchTo(ws, focusing: id) }
+            scheduleRefresh()
+        case .move(let id, let name):
+            guard visibleFocus == id, let ws = config.workspaces.firstIndex(of: name), ws != current else {
+                return tray.report("Focus changed. Move cancelled")
+            }
+            moveWindow(id, to: ws, report: true)
+        case .settings: showSettings()
+        case .quit: execute(.quit)
         }
-        tray.update(current: config.workspaces[current], occupied: occupied, mode: mode,
-                    switchTo: { [unowned self] in execute(.workspace($0)) }, quit: { [unowned self] in execute(.quit) })
     }
 
     private func place(_ id: CGWindowID, _ frame: CGRect, _ offset: CGSize) {
@@ -928,17 +961,48 @@ final class WindowManager {
     }
 
     private func moveFocused(to ws: Int) {
-        guard let id = focusedId, let from = workspace(of: id), from != ws, workspaces.indices.contains(ws) else { return }
+        if let id = focusedId { moveWindow(id, to: ws) }
+    }
+
+    private func moveWindow(_ id: CGWindowID, to ws: Int, report: Bool = false) {
+        guard let from = workspace(of: id), from != ws, workspaces.indices.contains(ws), let window = windows[id] else { return }
+        window.placement.cancel()
+        guard floating.contains(id), !nativeFullscreen.contains(id), monitor(showing: ws) != nil else {
+            return commitMove(id, from: from, to: ws, report: report)
+        }
+        window.placement.request(bundleId: window.bundleId, restoring: false, screen: { [self] in
+            guard !isScreenLocked, workspace(of: id) == from, current == from, floating.contains(id),
+                  !nativeFullscreen.contains(id), let destination = monitor(showing: ws) else { return nil }
+            return destination.visible
+        }, live: { [self] in
+            if window.placement.pending && visibleFocus != id { return nil }
+            return window.frame
+        }, place: { [self] frame in
+            // A floating move between displays needs only a position write. Leave membership
+            // unchanged until AX accepts it, so a failed move can be retried from the source.
+            animator.cancel(id)
+            guard window.setPosition(frame.origin) else { return false }
+            commitMove(id, from: from, to: ws, report: report)
+            return true
+        }, failed: { [self] in
+            if report { tray.report("Could not move #\(id)") }
+        })
+    }
+
+    private func commitMove(_ id: CGWindowID, from: Int, to ws: Int, report: Bool) {
         workspaces[from].removeAll { $0 == id }
         workspaces[ws].append(id)
         if lastFocus[from] == id { lastFocus[from] = nil }
         lastFocus[ws] = id
         layout()
         focus(windowToFocus(in: workspaces[current], remembered: lastFocus[current]))
+        if report { tray.report("Moved #\(id) to \(config.workspaces[ws])") }
     }
 
     private func toggleFloating() {
-        guard let id = focusedId, let window = windows[id], workspace(of: id) == current else { return }
+        guard let id = focusedId, let window = windows[id], workspace(of: id) == current,
+              !appControlsSize(window.bundleId) else { return }
+        window.placement.cancel()
         if floating.remove(id) == nil {
             floating.insert(id)
             let screen = screenRect
@@ -952,7 +1016,9 @@ final class WindowManager {
         for id in parked {
             guard let window = windows[id], let frame = window.frame, let ws = workspace(of: id) else { continue }
             let screen = (monitors.first { $0.id == lastMonitor[ws] } ?? focusedMonitor)?.visible ?? screenRect
-            window.setPosition(floatingFrames[id].map { fitted($0, in: screen).origin } ?? centered(frame.size, in: screen))
+            if let target = floatingDestination(saved: window.placement.saved, live: frame, bundleId: window.bundleId, screen: screen) {
+                window.setPosition(target.origin)
+            }
         }
         parked.removeAll()
         // Scrolling can leave columns of shown workspaces off screen too.
@@ -978,8 +1044,32 @@ final class WindowManager {
         Hotkeys.shared.activate(mode)
     }
 
+    private func showSettings() {
+        if settingsWindow == nil {
+            let previousFocus = visibleFocus
+            let editor = SettingsEditor(url: configURL) { [unowned self] settings in
+                let restart = settings.workspaces != config.workspaces
+                applyConfig(settings)
+                return restart
+            }
+            settingsWindow = SettingsWindow(editor: editor) { [unowned self] in
+                settingsWindow = nil
+                if NSApp.isActive, let previousFocus, workspace(of: previousFocus) == current {
+                    focus(previousFocus)
+                }
+            }
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
     private func reloadConfig() {
-        guard var new = loadConfig() else { return }
+        guard let new = loadConfig() else { return }
+        applyConfig(new)
+    }
+
+    private func applyConfig(_ settings: Settings) {
+        var new = settings
         // Workspace slots are allocated at startup, so a changed list waits for a restart.
         new.workspaces = config.workspaces
         config = new
@@ -1035,8 +1125,9 @@ final class WindowManager {
             workspaces[ws].append(id)
             restoreRank[id] = waiting[k]
             touched.insert(ws)
-            if saved.floating { floating.insert(id) }
-            if saved.fullscreen { fullscreen.insert(id) }
+            let fixed = appControlsSize(saved.key.bundleId)
+            if saved.floating || fixed { floating.insert(id) }
+            if saved.fullscreen && !fixed { fullscreen.insert(id) }
         }
         // Back in saved order; windows that arrived meanwhile keep their order after them.
         for ws in touched {

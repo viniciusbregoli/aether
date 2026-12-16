@@ -12,6 +12,7 @@ let package = Package(
         .target(name: "AetherCore", dependencies: ["TOMLDecoder"]),
         .executableTarget(name: "aether", dependencies: ["AetherCore"]),
         .testTarget(name: "AetherCoreTests", dependencies: ["AetherCore"]),
+        .testTarget(name: "AetherAppTests", dependencies: ["aether"]),
     ],
     swiftLanguageModes: [.v5]
 )
