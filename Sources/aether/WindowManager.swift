@@ -675,11 +675,6 @@ final class WindowManager {
         AetherCore.parkingSpot(size: size, monitor: monitor.visible, others: monitors.filter { $0.id != monitor.id }.map(\.frame))
     }
 
-    /// A floating window keeps its frame on its monitor; on another one it is centered there.
-    private func fitted(_ frame: CGRect, in screen: CGRect) -> CGRect {
-        screen.contains(CGPoint(x: frame.midX, y: frame.midY)) ? frame : CGRect(origin: centered(frame.size, in: screen), size: frame.size)
-    }
-
     private func centered(_ size: CGSize, in screen: CGRect) -> CGPoint {
         CGPoint(x: screen.midX - size.width / 2, y: screen.midY - size.height / 2)
     }
@@ -966,8 +961,9 @@ final class WindowManager {
     private func moveWindow(_ id: CGWindowID, to ws: Int) {
         guard let from = workspace(of: id), from != ws, workspaces.indices.contains(ws) else { return }
         if floating.contains(id), !nativeFullscreen.contains(id), monitor(showing: ws) != nil,
-           let frame = windows[id]?.frame {
-            place(id, fitted(frame, in: screen(ws)), .zero)
+           let window = windows[id], let frame = window.frame,
+           let target = floatingDestination(saved: frame, live: frame, bundleId: window.bundleId, screen: screen(ws)) {
+            place(id, target, .zero)
         }
         workspaces[from].removeAll { $0 == id }
         workspaces[ws].append(id)
@@ -993,7 +989,9 @@ final class WindowManager {
         for id in parked {
             guard let window = windows[id], let frame = window.frame, let ws = workspace(of: id) else { continue }
             let screen = (monitors.first { $0.id == lastMonitor[ws] } ?? focusedMonitor)?.visible ?? screenRect
-            window.setPosition(floatingFrames[id].map { fitted($0, in: screen).origin } ?? centered(frame.size, in: screen))
+            if let target = floatingDestination(saved: floatingFrames[id], live: frame, bundleId: window.bundleId, screen: screen) {
+                window.setPosition(target.origin)
+            }
         }
         parked.removeAll()
         // Scrolling can leave columns of shown workspaces off screen too.

@@ -113,10 +113,15 @@ public func slideDistance(for monitor: CGRect, others: [CGRect]) -> CGSize {
 /// A parked window can rotate or change scale while hidden. Only its old position is useful
 /// when the app owns its size. If the original frame was unreadable, recover on the target screen.
 public func floatingDestination(saved: CGRect?, live: CGRect?, bundleId: String, screen: CGRect) -> CGRect? {
-    guard let size = appControlsSize(bundleId) ? live?.size : (saved ?? live)?.size else { return nil }
-    if let saved {
-        let frame = CGRect(origin: saved.origin, size: size)
-        if screen.contains(CGPoint(x: frame.midX, y: frame.midY)) { return frame }
+    let appSized = appControlsSize(bundleId)
+    guard let size = appSized ? live?.size : (saved ?? live)?.size else { return nil }
+    var origin = CGPoint(x: screen.midX - size.width / 2, y: screen.midY - size.height / 2)
+    if let saved, screen.contains(CGPoint(x: saved.midX, y: saved.midY)) { origin = saved.origin }
+    if appSized {
+        // Rotation can push the far edge out of view. Keep the title bar reachable even
+        // on a display shorter than the phone.
+        origin.x = max(screen.minX, min(origin.x, screen.maxX - size.width))
+        origin.y = max(screen.minY, min(origin.y, screen.maxY - size.height))
     }
-    return CGRect(x: screen.midX - size.width / 2, y: screen.midY - size.height / 2, width: size.width, height: size.height)
+    return CGRect(origin: origin, size: size)
 }
