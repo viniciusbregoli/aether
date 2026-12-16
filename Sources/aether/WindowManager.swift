@@ -81,6 +81,8 @@ final class WindowManager {
     private var pointerCheckScheduled = false
 
     private init() {
+        tray.snapshot = { [unowned self] in traySnapshot() }
+        tray.perform = { [unowned self] in performTrayAction($0) }
         animator.onFrame = { [unowned self] id, frame in
             if id == borderTarget { border.show(around: frame, within: screenRect, above: id, reorder: false) }
             if config.dimInactive > 0 {
@@ -208,7 +210,7 @@ final class WindowManager {
     }
 
     private func focusWindowUnderPointer() {
-        guard config.focusFollowsMouse, NSEvent.pressedMouseButtons == 0, !isScreenLocked,
+        guard config.focusFollowsMouse, !tray.tracking, NSEvent.pressedMouseButtons == 0, !isScreenLocked,
               let info = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] else { return }
         let mouse = NSEvent.mouseLocation
         let point = CGPoint(x: mouse.x, y: (NSScreen.screens.first?.frame.height ?? 0) - mouse.y)
@@ -680,20 +682,49 @@ final class WindowManager {
         CGPoint(x: screen.midX - size.width / 2, y: screen.midY - size.height / 2)
     }
 
+    private var visibleFocus: CGWindowID? {
+        guard let id = focusedId, workspace(of: id) == current, !parked.contains(id) else { return nil }
+        return id
+    }
+
     private func updateTray() {
-        // One lookup per process: an app with many windows would otherwise be resolved once per window.
-        var names: [pid_t: String] = [:]
-        func name(of window: Window) -> String {
-            if let known = names[window.pid] { return known }
-            let found = appName(window)
-            names[window.pid] = found
-            return found
+        let focus = visibleFocus.flatMap { windows[$0] }.map { "focused \(appName($0)) #\($0.id)" }
+        tray.update(current: currentName, mode: mode, count: workspaces[current].count, focus: focus)
+    }
+
+    private func traySnapshot() -> TraySnapshot {
+        let entries = workspaces.indices.map { ws in
+            let items = workspaces[ws].compactMap { id -> TrayWindow? in
+                guard let window = windows[id] else { return nil }
+                let layout: String
+                if nativeFullscreen.contains(id) { layout = "macOS fullscreen" }
+                else if appControlsSize(window.bundleId) { layout = "App-sized" }
+                else if floating.contains(id) { layout = "Floating" }
+                else if fullscreen.contains(id) { layout = "Aether fullscreen" }
+                else { layout = layoutKind(of: ws).rawValue }
+                return TrayWindow(id: id, app: appName(window), title: window.key.title, layout: layout)
+            }
+            return TrayWorkspace(name: config.workspaces[ws], monitor: monitor(showing: ws)?.name, windows: items)
         }
-        let occupied = config.workspaces.indices.filter { !workspaces[$0].isEmpty || $0 == current }.map { index in
-            (name: config.workspaces[index], apps: workspaces[index].compactMap { windows[$0].map(name(of:)) })
+        return TraySnapshot(workspaces: entries, current: currentName, focused: visibleFocus, mode: mode)
+    }
+
+    private func performTrayAction(_ action: TrayAction) {
+        guard !isScreenLocked else { return }
+        switch action {
+        case .workspace(let name): execute(.workspace(name))
+        case .focus(let id):
+            guard let ws = workspace(of: id) else { return tray.report("Window closed") }
+            if ws == current { focus(id) } else { switchTo(ws, focusing: id) }
+            scheduleRefresh()
+        case .move(let id, let name):
+            guard visibleFocus == id, let ws = config.workspaces.firstIndex(of: name), ws != current else {
+                return tray.report("Focus changed. Move cancelled")
+            }
+            moveWindow(id, to: ws)
+            tray.report("Moved #\(id) to \(name)")
+        case .quit: execute(.quit)
         }
-        tray.update(current: config.workspaces[current], occupied: occupied, mode: mode,
-                    switchTo: { [unowned self] in execute(.workspace($0)) }, quit: { [unowned self] in execute(.quit) })
     }
 
     private func place(_ id: CGWindowID, _ frame: CGRect, _ offset: CGSize) {
@@ -926,7 +957,11 @@ final class WindowManager {
     }
 
     private func moveFocused(to ws: Int) {
-        guard let id = focusedId, let from = workspace(of: id), from != ws, workspaces.indices.contains(ws) else { return }
+        if let id = focusedId { moveWindow(id, to: ws) }
+    }
+
+    private func moveWindow(_ id: CGWindowID, to ws: Int) {
+        guard let from = workspace(of: id), from != ws, workspaces.indices.contains(ws) else { return }
         if floating.contains(id), !nativeFullscreen.contains(id), monitor(showing: ws) != nil,
            let frame = windows[id]?.frame {
             place(id, fitted(frame, in: screen(ws)), .zero)
