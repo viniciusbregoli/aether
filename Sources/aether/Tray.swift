@@ -29,7 +29,7 @@ enum TrayAction: Equatable {
     case workspace(String)
     case focus(CGWindowID)
     case move(CGWindowID, String)
-    case quit
+    case settings, quit
 }
 
 struct TraySnapshot {
@@ -74,6 +74,7 @@ struct TraySnapshot {
             for ws in empty { more.addItem(MenuAction(ws.name) { perform(.workspace(ws.name)) }) }
         }
         menu.addItem(.separator())
+        menu.addItem(MenuAction("Settings…", key: ",") { perform(.settings) })
         menu.addItem(MenuAction("Quit aether", key: "q") { perform(.quit) })
     }
 }

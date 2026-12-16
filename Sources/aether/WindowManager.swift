@@ -72,6 +72,7 @@ final class WindowManager {
     private let border = Border()
     private let dimmer = Dimmer()
     private let tray = Tray()
+    private var settingsWindow: SettingsWindow?
     private let anchor = Anchor()
     /// Cached so per-frame border updates don't cost AX round trips.
     private var borderTarget: CGWindowID?
@@ -210,9 +211,10 @@ final class WindowManager {
     }
 
     private func focusWindowUnderPointer() {
-        guard config.focusFollowsMouse, !tray.tracking, NSEvent.pressedMouseButtons == 0, !isScreenLocked,
+        guard config.focusFollowsMouse, !tray.tracking, settingsWindow?.isKeyWindow != true, NSEvent.pressedMouseButtons == 0, !isScreenLocked,
               let info = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] else { return }
         let mouse = NSEvent.mouseLocation
+        if let window = settingsWindow, window.isVisible, window.frame.contains(mouse) { return }
         let point = CGPoint(x: mouse.x, y: (NSScreen.screens.first?.frame.height ?? 0) - mouse.y)
         let stack = info.compactMap { entry -> ScreenWindow? in
             guard let id = entry[kCGWindowNumber as String] as? UInt32, let pid = entry[kCGWindowOwnerPID as String] as? Int32,
@@ -475,7 +477,7 @@ final class WindowManager {
     }
 
     private var focusedId: CGWindowID? {
-        // AX requests to our own process can hang (AeroSpace hit this), and aether has no windows.
+        // AX requests to our own process can hang (AeroSpace hit this), and aether doesn't tile itself.
         guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid() else { return nil }
         let window: AXUIElement? = AXUIElementCreateApplication(app.processIdentifier).get(kAXFocusedWindowAttribute)
         return window?.windowId
@@ -723,6 +725,7 @@ final class WindowManager {
             }
             moveWindow(id, to: ws)
             tray.report("Moved #\(id) to \(name)")
+        case .settings: showSettings()
         case .quit: execute(.quit)
         }
     }
@@ -1016,8 +1019,32 @@ final class WindowManager {
         Hotkeys.shared.activate(mode)
     }
 
+    private func showSettings() {
+        if settingsWindow == nil {
+            let previousFocus = visibleFocus
+            let editor = SettingsEditor(url: configURL) { [unowned self] settings in
+                let restart = settings.workspaces != config.workspaces
+                applyConfig(settings)
+                return restart
+            }
+            settingsWindow = SettingsWindow(editor: editor) { [unowned self] in
+                settingsWindow = nil
+                if NSApp.isActive, let previousFocus, workspace(of: previousFocus) == current {
+                    focus(previousFocus)
+                }
+            }
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
     private func reloadConfig() {
-        guard var new = loadConfig() else { return }
+        guard let new = loadConfig() else { return }
+        applyConfig(new)
+    }
+
+    private func applyConfig(_ settings: Settings) {
+        var new = settings
         // Workspace slots are allocated at startup, so a changed list waits for a restart.
         new.workspaces = config.workspaces
         config = new
