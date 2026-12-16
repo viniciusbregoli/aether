@@ -22,7 +22,8 @@ import Testing
     move.performActionForItem(at: 0)
     let empty = try #require(menu.item(withTitle: "Empty workspaces")?.submenu)
     empty.performActionForItem(at: 0)
-    #expect(actions == [.focus(41), .move(42, "3"), .workspace("3")])
+    menu.performActionForItem(at: menu.indexOfItem(withTitle: "Settings…"))
+    #expect(actions == [.focus(41), .move(42, "3"), .workspace("3"), .settings])
 
     TraySnapshot(workspaces: entries, current: "3", focused: 42, mode: "service").populate(menu) { actions.append($0) }
     #expect(menu.item(withTitle: "No managed window focused") != nil)
