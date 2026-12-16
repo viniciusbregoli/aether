@@ -140,10 +140,20 @@ public struct SettingsDocument {
     public func save(to url: URL) throws -> SettingsDocument {
         let updated = try editedSource()
         let document = try SettingsDocument(source: updated)
-        guard try Data(contentsOf: url) == Data(source.utf8) else {
-            throw ConfigError(description: "config.toml changed on disk. Reload before saving.")
+        let target = url.resolvingSymlinksInPath()
+        var coordinationError: NSError?
+        var result: Result<Void, Error>?
+        NSFileCoordinator().coordinate(writingItemAt: target, options: .forReplacing, error: &coordinationError) { file in
+            result = Result {
+                guard try Data(contentsOf: file) == Data(source.utf8) else {
+                    throw ConfigError(description: "config.toml changed on disk. Reload before saving.")
+                }
+                if updated != source { try Data(updated.utf8).write(to: file, options: .atomic) }
+            }
         }
-        if updated != source { try Data(updated.utf8).write(to: url.resolvingSymlinksInPath(), options: .atomic) }
+        if let coordinationError { throw coordinationError }
+        guard let result else { throw ConfigError(description: "Could not coordinate the save of config.toml.") }
+        try result.get()
         return document
     }
 }
