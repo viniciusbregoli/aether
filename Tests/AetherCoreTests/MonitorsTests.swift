@@ -116,3 +116,14 @@ private let window = CGSize(width: 800, height: 600)
     }
     #expect(floatingDestination(saved: old, live: nil, bundleId: phone, screen: screen) == nil)
 }
+
+@Test func rotatedMirroringStaysWithinTheDestinationWithoutScaling() {
+    let screen = CGRect(x: -1200, y: 32, width: 1200, height: 950)
+    let portrait = CGRect(x: -550, y: 42, width: 411, height: 903)
+    let landscape = CGRect(x: -1, y: 981, width: 903, height: 411)
+    let frame = floatingDestination(saved: portrait, live: landscape, bundleId: "com.apple.ScreenContinuity", screen: screen)
+    #expect(frame == CGRect(x: -903, y: 42, width: 903, height: 411))
+    let small = CGRect(x: 0, y: 32, width: 1100, height: 720)
+    let tall = floatingDestination(saved: portrait, live: portrait, bundleId: "com.apple.ScreenContinuity", screen: small)
+    #expect(tall?.minY == small.minY && tall?.size == portrait.size)
+}
