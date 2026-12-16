@@ -78,6 +78,7 @@ final class Window {
     }
 
     func setSize(_ size: CGSize) {
+        guard !appControlsSize(bundleId) else { return }
         var s = size
         AXUIElementSetAttributeValue(ax, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &s)!)
     }
@@ -85,6 +86,7 @@ final class Window {
     /// Size, position, size: the order AeroSpace settled on (its issues #143, #335), wrapped in
     /// turning off AXEnhancedUserInterface, which otherwise makes some apps animate and lag.
     func setFrame(_ r: CGRect) {
+        if appControlsSize(bundleId) { return setPosition(r.origin) }
         let app = AXUIElementCreateApplication(pid)
         let enhanced: Bool = app.get("AXEnhancedUserInterface") ?? false
         if enhanced { AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse) }

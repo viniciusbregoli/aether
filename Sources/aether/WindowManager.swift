@@ -318,6 +318,7 @@ final class WindowManager {
         for id in gone {
             animator.cancel(id)
             reportedFrames[id] = nil
+            floatingFrames[id] = nil
         }
         let now = ProcessInfo.processInfo.systemUptime
         for id in exitedFullscreen { leftFullscreen.hold(id, until: now + 1.5) }
@@ -423,17 +424,11 @@ final class WindowManager {
     /// Applies `floating-apps`, then the window rules, to a window that just appeared. Returns
     /// whether it floats and the workspace index it lands on.
     private func classify(_ window: Window) -> (floating: Bool, workspace: Int) {
-        var isFloating = config.floatingApps.contains(window.bundleId)
-        var target = current
-        if !config.windowRules.isEmpty {
-            let facts = WindowFacts(appId: window.bundleId,
-                                    appName: NSRunningApplication(processIdentifier: window.pid)?.localizedName ?? "",
-                                    title: window.ax.get(kAXTitleAttribute) ?? "")
-            let outcome = evaluateRules(config.windowRules, for: facts, workspace: config.workspaces[current], floating: isFloating)
-            isFloating = outcome.floating
-            target = config.workspaces.firstIndex(of: outcome.workspace) ?? current
-        }
-        return (isFloating || !window.ax.isSettable(kAXSizeAttribute), target)
+        let facts = WindowFacts(appId: window.bundleId, appName: config.windowRules.isEmpty ? "" : appName(window),
+                                title: config.windowRules.isEmpty ? "" : window.key.title)
+        let outcome = evaluateRules(config.windowRules, for: facts, workspace: currentName,
+                                    floating: config.floatingApps.contains(window.bundleId))
+        return (outcome.floating || !window.ax.isSettable(kAXSizeAttribute), config.workspaces.firstIndex(of: outcome.workspace) ?? current)
     }
 
     private func register(_ window: Window) -> Window {
@@ -632,8 +627,11 @@ final class WindowManager {
             for (id, frame) in zip(tiled(in: ws), tiledFrames(of: ws)) where id != dragging {
                 place(id, fullscreen.contains(id) ? area : frame, offset)
             }
-            for id in workspaces[ws] where floating.contains(id) && parked.contains(id) {
-                if let frame = floatingFrames[id] { place(id, fitted(frame, in: screen(ws)), offset) }
+            for id in workspaces[ws] where floating.contains(id) && parked.contains(id) && !nativeFullscreen.contains(id) {
+                guard let window = windows[id],
+                      let frame = floatingDestination(saved: floatingFrames[id], live: window.frame,
+                                                      bundleId: window.bundleId, screen: screen(ws)) else { continue }
+                place(id, frame, offset)
             }
         }
 
@@ -651,7 +649,7 @@ final class WindowManager {
                     continue
                 }
                 let frame = window.frame
-                if floating.contains(id) { floatingFrames[id] = frame }
+                if floating.contains(id), !animator.isAnimating(id) { floatingFrames[id] = frame }
                 parked.insert(id)
                 guard let home else { continue }
                 let spot = parkingSpot(for: frame?.size ?? .zero, on: home)
@@ -929,6 +927,10 @@ final class WindowManager {
 
     private func moveFocused(to ws: Int) {
         guard let id = focusedId, let from = workspace(of: id), from != ws, workspaces.indices.contains(ws) else { return }
+        if floating.contains(id), !nativeFullscreen.contains(id), monitor(showing: ws) != nil,
+           let frame = windows[id]?.frame {
+            place(id, fitted(frame, in: screen(ws)), .zero)
+        }
         workspaces[from].removeAll { $0 == id }
         workspaces[ws].append(id)
         if lastFocus[from] == id { lastFocus[from] = nil }
@@ -938,7 +940,8 @@ final class WindowManager {
     }
 
     private func toggleFloating() {
-        guard let id = focusedId, let window = windows[id], workspace(of: id) == current else { return }
+        guard let id = focusedId, let window = windows[id], workspace(of: id) == current,
+              !appControlsSize(window.bundleId) else { return }
         if floating.remove(id) == nil {
             floating.insert(id)
             let screen = screenRect
@@ -1035,8 +1038,9 @@ final class WindowManager {
             workspaces[ws].append(id)
             restoreRank[id] = waiting[k]
             touched.insert(ws)
-            if saved.floating { floating.insert(id) }
-            if saved.fullscreen { fullscreen.insert(id) }
+            let fixed = appControlsSize(saved.key.bundleId)
+            if saved.floating || fixed { floating.insert(id) }
+            if saved.fullscreen && !fixed { fullscreen.insert(id) }
         }
         // Back in saved order; windows that arrived meanwhile keep their order after them.
         for ws in touched {
