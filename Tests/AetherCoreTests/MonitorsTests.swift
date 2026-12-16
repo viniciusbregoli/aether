@@ -101,3 +101,18 @@ private let window = CGSize(width: 800, height: 600)
     #expect(slideDistance(for: right, others: [top]) == CGSize(width: 0, height: 1080))
     #expect(slideDistance(for: top, others: [right, below]) == .zero)
 }
+
+@Test func returningMirroringUsesLiveSizeAndNeverInfersAPhoneRatio() {
+    let screen = CGRect(x: 0, y: 33, width: 1322, height: 923)
+    let old = CGRect(x: 10, y: 43, width: 1302, height: 903)
+    let phone = "com.apple.ScreenContinuity"
+    for size in [CGSize(width: 411, height: 903), CGSize(width: 903, height: 411)] {
+        let live = CGRect(origin: CGPoint(x: 1321, y: 955), size: size)
+        let frame = floatingDestination(saved: old, live: live, bundleId: phone, screen: screen)
+        #expect(frame == CGRect(origin: old.origin, size: size))
+        let recovered = floatingDestination(saved: nil, live: live, bundleId: phone, screen: screen)
+        #expect(recovered?.midX == screen.midX && recovered?.size == size)
+        #expect(floatingDestination(saved: old, live: live, bundleId: "other", screen: screen) == old)
+    }
+    #expect(floatingDestination(saved: old, live: nil, bundleId: phone, screen: screen) == nil)
+}
