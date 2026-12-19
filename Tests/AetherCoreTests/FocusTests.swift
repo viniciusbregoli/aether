@@ -73,6 +73,15 @@ import Testing
     #expect(!holdsCloseFocus(on: 3, at: 10.4, closedAt: nil, pointer: nil, switchedAt: nil))
 }
 
+@Test func openAppPressesOnlyAPlainNewWindowItem() {
+    #expect(isPlainNewWindowItem(title: "New Window"))
+    #expect(isPlainNewWindowItem(title: "Nova Janela"))
+    #expect(!isPlainNewWindowItem(title: "New Private Window"))
+    #expect(!isPlainNewWindowItem(title: "New Incognito Window"))
+    #expect(!isPlainNewWindowItem(title: "Nova janela anônima"))
+    #expect(!isPlainNewWindowItem(title: "New File"))
+}
+
 @Test func onlyWindowMenuItemsCountAsNewWindow() {
     #expect(isNewWindowItem(title: "New Window"))
     #expect(isNewWindowItem(title: "New Finder Window"))
