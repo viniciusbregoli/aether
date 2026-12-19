@@ -56,6 +56,7 @@ final class WindowManager {
     /// App notifications refused while the app was starting up, asked for again on each scan.
     private var refusedNotifications: [pid_t: Set<String>] = [:]
     private var refreshScheduled = false
+    private var saveScheduled = false
     /// Apps with windows that couldn't be read yet, and how many quick rescans they have had.
     private var unsettledApps: Set<String> = []
     private var unsettledRetries = 0
@@ -739,7 +740,18 @@ final class WindowManager {
         updateBorder()
         updateDim()
         updateTray()
-        save()
+        scheduleSave()
+    }
+
+    /// Writing the state file is the slowest part of a layout (1-4 ms) and only matters for the
+    /// next start, so it is left until the layouts of a burst of changes are done.
+    private func scheduleSave() {
+        guard !saveScheduled else { return }
+        saveScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+            saveScheduled = false
+            save()
+        }
     }
 
     private func parkingSpot(for size: CGSize, on monitor: Monitor) -> CGPoint {
@@ -865,6 +877,7 @@ final class WindowManager {
         case .closeAllButCurrent: closeAllButFocused()
         case .reload: reloadConfig()
         case .quit:
+            save()
             Server.shared.stop()
             restoreAll()
             exit(0)
@@ -1288,7 +1301,7 @@ final class WindowManager {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/aether/state.json")
     }
 
-    /// Written after every layout so a crash loses nothing; skipped when nothing changed.
+    /// Written half a second after a layout (see `scheduleSave`) and on quit; skipped when nothing changed.
     private func save() {
         guard pendingRestore == nil else { return }
         let names = config.workspaces
