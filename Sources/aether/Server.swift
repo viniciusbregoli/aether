@@ -66,12 +66,22 @@ final class Server {
         } else if let request = parseWindowRequest(line) {
             // `open-app` replies once its window shows up, so the connection stays open until then.
             wm.handle(request) { [self] code, output in finish(client, code: code, output) }
+        } else if let action = parseCommand(line), let name = workspaceName(action), !config.workspaces.contains(name) {
+            // Bindings ignore an unknown workspace; a caller should hear that nothing happened.
+            finish(client, code: 1, "no workspace '\(name)'\n")
         } else if let action = parseCommand(line) {
             // Reply first: `quit` exits the process.
             finish(client, code: 0, "")
             wm.execute(action)
         } else {
             finish(client, code: 1, "unknown command '\(line)'. Try aether --help.\n")
+        }
+    }
+
+    private func workspaceName(_ action: Action) -> String? {
+        switch action {
+        case .workspace(let name), .moveToWorkspace(let name): return name
+        default: return nil
         }
     }
 

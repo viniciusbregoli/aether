@@ -897,7 +897,13 @@ final class WindowManager {
             guard workspace(of: id) != nil else { return reply(1, "no window \(id)\n") }
             guard let ws = config.workspaces.firstIndex(of: name) else { return reply(1, "no workspace '\(name)'\n") }
             moveWindow(id, to: ws)
-            reply(0, result(id, in: name))
+            guard workspace(of: id) != ws else { return reply(0, result(id)) }
+            // A floating window going to another monitor moves once AX takes the new position,
+            // within three tries 0.15s apart; it stays where it was if they all fail.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in
+                guard workspace(of: id) == ws else { return reply(1, "window \(id) could not be moved to \(name)\n") }
+                reply(0, result(id))
+            }
         case .close(let id):
             guard let window = windows[id], workspace(of: id) != nil else { return reply(1, "no window \(id)\n") }
             let output = result(id)
@@ -1126,7 +1132,8 @@ final class WindowManager {
     private func moveWindow(_ id: CGWindowID, to ws: Int, report: Bool = false) {
         guard let from = workspace(of: id), from != ws, workspaces.indices.contains(ws), let window = windows[id] else { return }
         window.placement.cancel()
-        guard floating.contains(id), !nativeFullscreen.contains(id), monitor(showing: ws) != nil else {
+        // A parked window has no on-screen frame to carry over; layout places it once it's shown.
+        guard floating.contains(id), !nativeFullscreen.contains(id), !parked.contains(id), monitor(showing: ws) != nil else {
             return commitMove(id, from: from, to: ws, report: report)
         }
         window.placement.request(bundleId: window.bundleId, restoring: false, screen: { [self] in
