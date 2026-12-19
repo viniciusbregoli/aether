@@ -16,6 +16,8 @@ final class WindowManager {
     private var previous: Int?
     /// Uptime of the last workspace switch, see `isSwitchSettling`.
     private var switchedAt: Double?
+    /// Uptime a window of a shown workspace last closed, see `isCloseSettling`.
+    private var closedAt: Double?
     /// Monitors left to right, and the workspace each one shows.
     private var monitors: [Monitor] = []
     private var shown: [CGDirectDisplayID: Int] = [:]
@@ -165,6 +167,11 @@ final class WindowManager {
         case kAXFocusedWindowChangedNotification:
             scheduleRefresh(followFocus: true)
         case kAXUIElementDestroyedNotification:
+            // The app activated next can be reported before the scan that sees this window gone.
+            if let closed = windows.values.first(where: { CFEqual($0.ax, element) }),
+               let ws = workspace(of: closed.id), shown.values.contains(ws) {
+                closedAt = ProcessInfo.processInfo.systemUptime
+            }
             // A closed window stays on its Space through its close animation (about 0.3s), so the
             // scan right away still keeps it and its tile stays empty. Look again once it is gone.
             scheduleRefresh()
@@ -313,6 +320,9 @@ final class WindowManager {
         }
 
         let gone = Set(windows.keys).subtracting(alive.keys)
+        let now = ProcessInfo.processInfo.systemUptime
+        // Closed windows, and the windows of an app that quit: macOS now focuses some other app.
+        if gone.contains(where: { workspace(of: $0).map(shown.values.contains) == true }) { closedAt = now }
         for i in workspaces.indices { workspaces[i].removeAll(where: gone.contains) }
         parked.subtract(gone)
         floating.subtract(gone)
@@ -323,7 +333,6 @@ final class WindowManager {
             reportedFrames[id] = nil
             windows[id]?.placement.cancel()
         }
-        let now = ProcessInfo.processInfo.systemUptime
         for id in exitedFullscreen { leftFullscreen.hold(id, until: now + 1.5) }
 
         if let saved = pendingRestore {
@@ -342,11 +351,15 @@ final class WindowManager {
 
         let focused = focusedId
         // New windows a rule sent to another workspace, windows back from native fullscreen on a
-        // hidden one, and focus left over from a workspace switch: focus must not drag the user there.
+        // hidden one, focus left over from a workspace switch, and focus macOS hands out after a
+        // window closes: focus must not drag the user there. An emptied workspace stays current.
         var ruleMoved: Set<CGWindowID> = []
-        if let focused, let ws = workspace(of: focused), !shown.values.contains(ws),
-           leftFullscreen.isHeld(focused, at: now) || isSwitchSettling(at: now, switchedAt: switchedAt) {
-            ruleMoved.insert(focused)
+        if let focused, let ws = workspace(of: focused), ws != current {
+            let hidden = !shown.values.contains(ws)
+            if isCloseSettling(at: now, closedAt: closedAt)
+                || hidden && (leftFullscreen.isHeld(focused, at: now) || isSwitchSettling(at: now, switchedAt: switchedAt)) {
+                ruleMoved.insert(focused)
+            }
         }
         // Windows of an app still being restored wait for their saved slot instead of landing here.
         for id in alive.keys.sorted() where workspace(of: id) == nil && !restoreWaitingApps.contains(alive[id]!.bundleId) {

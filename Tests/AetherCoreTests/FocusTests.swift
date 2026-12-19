@@ -51,6 +51,12 @@ import Testing
     #expect(!isSwitchSettling(at: 10, switchedAt: nil))
 }
 
+@Test func focusRightAfterAWindowClosesIsTheClosesFallout() {
+    #expect(isCloseSettling(at: 10.5, closedAt: 10))
+    #expect(!isCloseSettling(at: 10 + closeSettleSeconds, closedAt: 10))
+    #expect(!isCloseSettling(at: 10, closedAt: nil))
+}
+
 @Test func onlyWindowMenuItemsCountAsNewWindow() {
     #expect(isNewWindowItem(title: "New Window"))
     #expect(isNewWindowItem(title: "New Finder Window"))
