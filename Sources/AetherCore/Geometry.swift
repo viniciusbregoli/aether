@@ -178,6 +178,12 @@ public enum AnimationCurve: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// A window that only gets smaller takes its new size as its animation starts. Kept at the old size
+/// until halfway, it covers the window taking over the space it gives up, a new one included.
+public func resizesAtStart(from: CGRect, to: CGRect) -> Bool {
+    from.size != to.size && to.width <= from.width && to.height <= from.height
+}
+
 public func lerp(_ a: CGRect, _ b: CGRect, _ t: Double) -> CGRect {
     let t = CGFloat(t)
     return CGRect(x: a.minX + (b.minX - a.minX) * t,

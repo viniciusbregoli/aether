@@ -60,6 +60,27 @@ public func isSwitchSettling(at now: Double, switchedAt: Double?) -> Bool {
     return now - switchedAt < switchSettleSeconds
 }
 
+/// How long after a window on a shown workspace closes focus that lands on another workspace is
+/// macOS handing focus to the next app, or to the closed window's app's next window. Following it
+/// leaves the workspace the user was on, or asks that app for a new window here.
+public let closeSettleSeconds = 1.0
+
+public func isCloseSettling(at now: Double, closedAt: Double?) -> Bool {
+    guard let closedAt else { return false }
+    return now - closedAt < closeSettleSeconds
+}
+
+/// Whether focus on `focused`, a window of another workspace, is close fallout to ignore. A window
+/// focus follows mouse chose within the same span is the user's choice, whether the scan that saw
+/// the close came before or after it. An older pointer choice, or one a workspace switch has
+/// replaced since, no longer counts.
+public func holdsCloseFocus(on focused: UInt32, at now: Double, closedAt: Double?, pointer: (id: UInt32, at: Double)?,
+                            switchedAt: Double?) -> Bool {
+    guard isCloseSettling(at: now, closedAt: closedAt) else { return false }
+    guard let pointer, pointer.id == focused, switchedAt.map({ $0 <= pointer.at }) ?? true else { return true }
+    return now - pointer.at >= closeSettleSeconds
+}
+
 /// Whether a cmd-N menu item opens a window. In apps like WhatsApp or Slack cmd-N starts a chat or
 /// a message instead, so aether must not press it. Titles are localized, hence the word lists. Both
 /// words are needed, since a user can bind cmd-N to something like "Close Window".

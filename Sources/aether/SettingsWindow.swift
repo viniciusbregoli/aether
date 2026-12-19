@@ -271,11 +271,7 @@ private struct SettingsView: View {
     }
 
     private var runningApps: [(id: String, name: String)] {
-        var seen = Set<String>()
-        return NSWorkspace.shared.runningApplications.compactMap { app in
-            guard app.activationPolicy == .regular, let id = app.bundleIdentifier, seen.insert(id).inserted else { return nil }
-            return (id, app.localizedName ?? id)
-        }.sorted { $0.1.localizedStandardCompare($1.1) == .orderedAscending }
+        pickableApps(NSWorkspace.shared.runningApplications.map { ($0.activationPolicy, $0.bundleIdentifier, $0.localizedName) })
     }
 
     private func entries(_ field: Preference, _ name: String, _ hint: String) -> some View {
@@ -310,6 +306,16 @@ private struct SettingsView: View {
             }
         }
     }
+}
+
+/// Apps offered by "Add running app", sorted by name. Menu bar apps (LSUIElement, like Vorssaint)
+/// are accessory apps and can still open windows; background-only processes can't.
+func pickableApps(_ apps: [(policy: NSApplication.ActivationPolicy, id: String?, name: String?)]) -> [(id: String, name: String)] {
+    var seen = Set<String>()
+    return apps.compactMap { app in
+        guard app.policy != .prohibited, let id = app.id, seen.insert(id).inserted else { return nil }
+        return (id, app.name ?? id)
+    }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
 }
 
 private struct SettingsCommands: View {

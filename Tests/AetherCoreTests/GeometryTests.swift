@@ -44,6 +44,17 @@ let screen = CGRect(x: 0, y: 0, width: 1000, height: 600)
     #expect(lerp(a, b, 0.5) == CGRect(x: 50, y: 25, width: 150, height: 200))
 }
 
+@Test func onlyShrinkingWindowsResizeAtTheStart() {
+    let full = CGRect(x: 0, y: 0, width: 1000, height: 800)
+    #expect(resizesAtStart(from: full, to: CGRect(x: 0, y: 0, width: 495, height: 800)))
+    #expect(resizesAtStart(from: full, to: CGRect(x: 505, y: 405, width: 495, height: 395)))
+    // Growing, or growing one way while shrinking the other, keeps the halfway resize.
+    #expect(!resizesAtStart(from: CGRect(x: 0, y: 0, width: 495, height: 800), to: full))
+    #expect(!resizesAtStart(from: CGRect(x: 0, y: 0, width: 495, height: 800), to: CGRect(x: 0, y: 0, width: 1000, height: 395)))
+    // A move alone has nothing to resize.
+    #expect(!resizesAtStart(from: full, to: full.offsetBy(dx: 10, dy: 0)))
+}
+
 @Test func resizeGrowsFocusedWindow() {
     let before = dwindle(count: 2, in: screen, gap: 10)
     let grow = resized([], index: 0, delta: 50, count: 2, in: screen, gap: 10)

@@ -16,6 +16,10 @@ final class WindowManager {
     private var previous: Int?
     /// Uptime of the last workspace switch, see `isSwitchSettling`.
     private var switchedAt: Double?
+    /// Uptime a window of a shown workspace last closed, see `isCloseSettling`.
+    private var closedAt: Double?
+    /// The window focus follows mouse last chose and when, see `holdsCloseFocus`.
+    private var pointerFocused: (id: CGWindowID, at: Double)?
     /// Monitors left to right, and the workspace each one shows.
     private var monitors: [Monitor] = []
     private var shown: [CGDirectDisplayID: Int] = [:]
@@ -35,6 +39,10 @@ final class WindowManager {
     private var ratios: [Int: [CGFloat]] = [:]
     private var scrollOffsets: [Int: CGFloat] = [:]
     private var fullscreen: Set<CGWindowID> = []
+    /// Tiled windows that just appeared on a shown workspace, placed by the next layout without a glide.
+    private var appeared: Set<CGWindowID> = []
+    /// Where a floating window was before `fullscreen`, to go back there.
+    private var floatingFrames: [CGWindowID: CGRect] = [:]
     /// Windows on a native fullscreen Space. Like AeroSpace and rift, they stay in their workspace
     /// so they can't be lost or reassigned on the way out; layout just leaves them alone. Focusing
     /// one brings its Space back, which is how switching to its workspace returns to it.
@@ -165,8 +173,13 @@ final class WindowManager {
         case kAXFocusedWindowChangedNotification:
             scheduleRefresh(followFocus: true)
         case kAXUIElementDestroyedNotification:
-            // A closed window stays on its Space through its close animation (about 0.3s), so the
-            // scan right away still keeps it and its tile stays empty. Look again once it is gone.
+            // The app activated next can be reported before the scan that sees this window gone.
+            if let closed = windows.values.first(where: { CFEqual($0.ax, element) }),
+               let ws = workspace(of: closed.id), shown.values.contains(ws) {
+                closedAt = ProcessInfo.processInfo.systemUptime
+            }
+            // The scan right away drops the window once AX calls it invalid. The later ones catch a
+            // window AX still answered for at first and that only leaves its Space after its close animation.
             scheduleRefresh()
             for delay in [0.45, 1.0] {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in scheduleRefresh() }
@@ -231,6 +244,7 @@ final class WindowManager {
         // hides it on a lone window, so confirm with focusedId before focusing again.
         guard let id = windowUnderPointer(point, in: stack, ownPid: getpid(), focusable: focusable, focused: borderTarget),
               id != focusedId else { return }
+        pointerFocused = (id, ProcessInfo.processInfo.systemUptime)
         windows[id]?.focus()
     }
 
@@ -298,8 +312,9 @@ final class WindowManager {
                 if nativeFullscreen.remove(id) != nil { exitedFullscreen.insert(id) }
                 return true
             }
+            let element = window.ax.liveness
             guard keepsMissingWindow(onSomeSpace: onSomeSpace, inNativeFullscreen: nativeFullscreen.contains(id) || isFullscreen == true,
-                                     elementAlive: (window.ax.get(kAXRoleAttribute) as String?) != nil) else { return false }
+                                     elementAlive: element.alive, elementDestroyed: element.destroyed) else { return false }
             if isFullscreen == true, nativeFullscreen.insert(id).inserted { animator.cancel(id) }
             return true
         }) { fresh, _ in fresh }
@@ -313,17 +328,20 @@ final class WindowManager {
         }
 
         let gone = Set(windows.keys).subtracting(alive.keys)
+        let now = ProcessInfo.processInfo.systemUptime
+        // Closed windows, and the windows of an app that quit: macOS now focuses some other app.
+        if gone.contains(where: { workspace(of: $0).map(shown.values.contains) == true }) { closedAt = now }
         for i in workspaces.indices { workspaces[i].removeAll(where: gone.contains) }
         parked.subtract(gone)
         floating.subtract(gone)
         fullscreen.subtract(gone)
         nativeFullscreen.subtract(gone)
         for id in gone {
+            floatingFrames[id] = nil
             animator.cancel(id)
             reportedFrames[id] = nil
             windows[id]?.placement.cancel()
         }
-        let now = ProcessInfo.processInfo.systemUptime
         for id in exitedFullscreen { leftFullscreen.hold(id, until: now + 1.5) }
 
         if let saved = pendingRestore {
@@ -342,11 +360,15 @@ final class WindowManager {
 
         let focused = focusedId
         // New windows a rule sent to another workspace, windows back from native fullscreen on a
-        // hidden one, and focus left over from a workspace switch: focus must not drag the user there.
+        // hidden one, focus left over from a workspace switch, and focus macOS hands out after a
+        // window closes: focus must not drag the user there. An emptied workspace stays current.
         var ruleMoved: Set<CGWindowID> = []
-        if let focused, let ws = workspace(of: focused), !shown.values.contains(ws),
-           leftFullscreen.isHeld(focused, at: now) || isSwitchSettling(at: now, switchedAt: switchedAt) {
-            ruleMoved.insert(focused)
+        if let focused, let ws = workspace(of: focused), ws != current {
+            let hidden = !shown.values.contains(ws)
+            if holdsCloseFocus(on: focused, at: now, closedAt: closedAt, pointer: pointerFocused, switchedAt: switchedAt)
+                || hidden && (leftFullscreen.isHeld(focused, at: now) || isSwitchSettling(at: now, switchedAt: switchedAt)) {
+                ruleMoved.insert(focused)
+            }
         }
         // Windows of an app still being restored wait for their saved slot instead of landing here.
         for id in alive.keys.sorted() where workspace(of: id) == nil && !restoreWaitingApps.contains(alive[id]!.bundleId) {
@@ -362,7 +384,7 @@ final class WindowManager {
                 ruleMoved.insert(id)
             }
             if pendingNewWindow?.pid == window.pid { pendingNewWindow = nil }
-            if isFloating { floating.insert(id) }
+            if isFloating { floating.insert(id) } else if shown.values.contains(target) { appeared.insert(id) }
         }
         windows = alive
 
@@ -626,11 +648,16 @@ final class WindowManager {
             lastMonitor[ws] = monitorId
             lastShown[monitorId] = ws
             let offset = ws == current ? distance : .zero
-            let area = workArea(of: ws)
+            // Fullscreen covers the whole visible frame, gaps included, so it shows on a lone window too.
+            let full = screen(ws)
             for (id, frame) in zip(tiled(in: ws), tiledFrames(of: ws)) where id != dragging {
-                place(id, fullscreen.contains(id) ? area : frame, offset)
+                place(id, fullscreen.contains(id) ? full : frame, offset)
             }
-            for id in workspaces[ws] where floating.contains(id) && parked.contains(id) && !nativeFullscreen.contains(id) {
+            for id in workspaces[ws] where floating.contains(id) && fullscreen.contains(id) && !nativeFullscreen.contains(id) {
+                place(id, full, offset)
+            }
+            for id in workspaces[ws] where floating.contains(id) && parked.contains(id) && !fullscreen.contains(id)
+                && !nativeFullscreen.contains(id) {
                 guard let window = windows[id], !window.placement.pending else { continue }
                 window.placement.request(bundleId: window.bundleId, restoring: true, screen: { [self] in
                     guard !isScreenLocked, workspace(of: id) == ws, floating.contains(id), parked.contains(id),
@@ -672,6 +699,7 @@ final class WindowManager {
                 }
             }
         }
+        appeared.removeAll()
         updateBorder()
         updateDim()
         updateTray()
@@ -703,8 +731,8 @@ final class WindowManager {
                 let layout: String
                 if nativeFullscreen.contains(id) { layout = "macOS fullscreen" }
                 else if appControlsSize(window.bundleId) { layout = "App-sized" }
-                else if floating.contains(id) { layout = "Floating" }
                 else if fullscreen.contains(id) { layout = "Aether fullscreen" }
+                else if floating.contains(id) { layout = "Floating" }
                 else { layout = layoutKind(of: ws).rawValue }
                 return TrayWindow(id: id, app: appName(window), title: window.key.title, layout: layout)
             }
@@ -734,6 +762,8 @@ final class WindowManager {
     private func place(_ id: CGWindowID, _ frame: CGRect, _ offset: CGSize) {
         guard let window = windows[id] else { return }
         let wasParked = parked.remove(id) != nil
+        // Gliding from wherever the app opened it would cross the windows making room for it.
+        if appeared.contains(id), !wasParked { return animator.jump(window, to: frame) }
         let from = wasParked ? frame.offsetBy(dx: offset.width, dy: offset.height) : nil
         if let from { reportedFrames[id] = from }
         animator.animate(window, from: from, to: frame)
@@ -793,7 +823,8 @@ final class WindowManager {
             layouts[current] = nil
             ratios[current] = nil
             scrollOffsets[current] = nil
-            fullscreen.subtract(workspaces[current])
+            // Floating windows have no tile to go back to; they keep theirs until toggled.
+            fullscreen.subtract(tiled)
             layout()
         case .closeAllButCurrent: closeAllButFocused()
         case .reload: reloadConfig()
@@ -919,10 +950,20 @@ final class WindowManager {
     }
 
     private func toggleFullscreen() {
-        guard let id = focusedId, tiled.contains(id) else { return }
-        if fullscreen.remove(id) == nil { fullscreen.insert(id) }
+        // A window that refuses size writes would only be moved to the corner and pinned there.
+        guard let id = focusedId, let window = windows[id], workspace(of: id) == current, !nativeFullscreen.contains(id),
+              !appControlsSize(window.bundleId), window.ax.isSettable(kAXSizeAttribute) else { return }
+        if fullscreen.remove(id) == nil {
+            fullscreen.insert(id)
+            if floating.contains(id) { floatingFrames[id] = animator.target(of: id) ?? window.frame }
+        } else if floating.contains(id) {
+            // Restored from saved state, a fullscreen floating window has no frame to go back to.
+            let screen = screenRect
+            animator.animate(window, to: floatingFrames.removeValue(forKey: id)
+                ?? screen.insetBy(dx: screen.width * 0.2, dy: screen.height * 0.2))
+        }
         layout()
-        windows[id]?.focus()
+        window.focus()
     }
 
     private func closeAllButFocused() {
@@ -1003,6 +1044,9 @@ final class WindowManager {
         guard let id = focusedId, let window = windows[id], workspace(of: id) == current,
               !appControlsSize(window.bundleId) else { return }
         window.placement.cancel()
+        // The toggled window leaves fullscreen, or layout would keep it covering the screen.
+        fullscreen.remove(id)
+        floatingFrames[id] = nil
         if floating.remove(id) == nil {
             floating.insert(id)
             let screen = screenRect

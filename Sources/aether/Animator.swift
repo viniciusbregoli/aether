@@ -36,7 +36,10 @@ final class Animator: NSObject {
     /// A new animation on the same window replaces the old one and drops its completion.
     func animate(_ window: Window, from: CGRect? = nil, to: CGRect, completion: (() -> Void)? = nil) {
         let now = CACurrentMediaTime()
-        let inFlight = animations[window.id]?.rect(at: now)
+        // Position glides, but size only changes at the resize write: start from the size the window has.
+        let inFlight = animations[window.id].map { a in
+            CGRect(origin: a.rect(at: now).origin, size: a.resized ? a.to.size : a.from.size)
+        }
         guard let start = from ?? inFlight ?? window.frame, start != to,
               config.animationsEnabled, config.animationDuration > 0 else {
             animations[window.id] = nil
@@ -51,12 +54,22 @@ final class Animator: NSObject {
         // A parked window can have another size than the one it slides in with; sizing it while it is
         // still off screen leaves only position writes for the slide.
         if let from { window.setFrame(from) }
+        let shrinking = resizesAtStart(from: start, to: to)
+        if shrinking { window.setSize(to.size) }
         animations[window.id] = Animation(window: window, from: start, to: to, start: now,
-                                           duration: config.animationDuration, curve: config.animationCurve, completion: completion)
+                                           duration: config.animationDuration, curve: config.animationCurve,
+                                           resized: shrinking, completion: completion)
         if link == nil, let screen = NSScreen.screens.first {
             link = screen.displayLink(target: self, selector: #selector(tick))
             link?.add(to: .main, forMode: .common)
         }
+    }
+
+    /// Puts a window at `to` right away, with no glide.
+    func jump(_ window: Window, to: CGRect) {
+        cancel(window.id)
+        window.setFrame(to)
+        onFrame?(window.id, to)
     }
 
     func cancel(_ id: CGWindowID) {

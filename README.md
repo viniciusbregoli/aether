@@ -56,7 +56,7 @@ To quit, press `alt-shift-semicolon` then `q`, use the menu bar item, or Ctrl-C.
 | `alt-shift-h/j/k/l` | swap with the neighbour in that direction |
 | `alt-minus` / `alt-equal` | shrink / grow the focused window |
 | `alt-slash` / `alt-comma` | dwindle / accordion layout |
-| `alt-f` | fullscreen |
+| `alt-f` | fullscreen: the focused window, tiled or floating, fills the monitor's visible area (menu bar and Dock stay) without gaps; again to undo |
 | `alt-tab` | previous workspace |
 | `alt-shift-semicolon` | service mode: `esc` reload config, `r` reset layout, `f` toggle floating, `backspace` close other windows, `q` quit |
 
@@ -74,7 +74,7 @@ Aether workspaces are independent of macOS Spaces. A parked window can still app
 
 ## Configuration
 
-Open **Aether > Settings…** to edit the global layout, appearance, motion, window behavior and workspace list. **Add running app** fills in a bundle ID. Press **Cmd+K** to search sections, **Cmd+S** to save and apply, or **Esc** to close. Outside a text field, **1** through **5** select sections and **?** shows shortcuts.
+Open **Aether > Settings…** to edit the global layout, appearance, motion, window behavior and workspace list. **Add running app** fills in a bundle ID. It lists menu bar apps too, but aether only manages windows while their app shows as a regular app, so an entry for one that stays a menu bar app has no effect. Press **Cmd+K** to search sections, **Cmd+S** to save and apply, or **Esc** to close. Outside a text field, **1** through **5** select sections and **?** shows shortcuts.
 
 **Apply** validates the configuration and writes only the edited options to the same TOML file used by the CLI. If another editor changed the file, **Reload** reads it again. Workspace list changes take effect on restart. Floating app preferences apply to newly detected windows. Custom key bindings, window rules, monitor assignments and per-workspace overrides remain in the file and are preserved by Settings.
 
