@@ -56,6 +56,7 @@ final class WindowManager {
     /// App notifications refused while the app was starting up, asked for again on each scan.
     private var refusedNotifications: [pid_t: Set<String>] = [:]
     private var refreshScheduled = false
+    private var saveScheduled = false
     /// Apps with windows that couldn't be read yet, and how many quick rescans they have had.
     private var unsettledApps: Set<String> = []
     private var unsettledRetries = 0
@@ -110,6 +111,7 @@ final class WindowManager {
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [unowned self] note in
             activatedPid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
+            borderFollowsFocus()
             scheduleRefresh(followFocus: true)
         }
         // A launching app answers AX late and may show its first window before it sends any
@@ -174,6 +176,7 @@ final class WindowManager {
                 scheduleRefresh()
             }
         case kAXFocusedWindowChangedNotification:
+            borderFollowsFocus()
             scheduleRefresh(followFocus: true)
         case kAXUIElementDestroyedNotification:
             // The app activated next can be reported before the scan that sees this window gone.
@@ -197,12 +200,35 @@ final class WindowManager {
         guard !refreshScheduled else { return }
         refreshScheduled = true
         // A short delay lets new windows finish setting their subrole before we classify them.
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
-            refreshScheduled = false
-            let follow = followFocusOnRefresh
-            followFocusOnRefresh = false
-            refresh(followFocus: follow)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in runScheduledRefresh(waitingSince: nil) }
+    }
+
+    /// A scan asks every app for its windows, tens of milliseconds on the main thread, and apps
+    /// answer slower while their windows move. Run during a glide, it freezes the glide for a few
+    /// frames, so it waits for the glide to end. The wait is capped at 0.3 s so the scan after a
+    /// workspace switch still lands inside `switchSettleSeconds`.
+    private func runScheduledRefresh(waitingSince: CFTimeInterval?) {
+        let since = waitingSince ?? CACurrentMediaTime()
+        let budget = 0.3 - (CACurrentMediaTime() - since)
+        if animator.isBusy, budget > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + min(max(animator.remaining, 0.016), budget)) { [self] in
+                runScheduledRefresh(waitingSince: since)
+            }
+            return
         }
+        refreshScheduled = false
+        let follow = followFocusOnRefresh
+        followFocusOnRefresh = false
+        refresh(followFocus: follow)
+    }
+
+    /// Moves the border to a newly focused window of this workspace right away; the scan that
+    /// follows a focus change runs at least 50 ms later.
+    private func borderFollowsFocus() {
+        guard let id = focusedId, id != borderTarget, windows[id] != nil, workspace(of: id) == current,
+              !parked.contains(id) else { return }
+        updateBorder()
+        updateDim()
     }
 
     private func updateMouseMonitor() {
@@ -711,10 +737,22 @@ final class WindowManager {
             }
         }
         appeared.removeAll()
+        animator.startPending()
         updateBorder()
         updateDim()
         updateTray()
-        save()
+        scheduleSave()
+    }
+
+    /// Writing the state file is the slowest part of a layout (1-4 ms) and only matters for the
+    /// next start, so it is left until the layouts of a burst of changes are done.
+    private func scheduleSave() {
+        guard !saveScheduled else { return }
+        saveScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+            saveScheduled = false
+            save()
+        }
     }
 
     private func parkingSpot(for size: CGSize, on monitor: Monitor) -> CGPoint {
@@ -840,6 +878,7 @@ final class WindowManager {
         case .closeAllButCurrent: closeAllButFocused()
         case .reload: reloadConfig()
         case .quit:
+            save()
             Server.shared.stop()
             restoreAll()
             exit(0)
@@ -1263,7 +1302,7 @@ final class WindowManager {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/aether/state.json")
     }
 
-    /// Written after every layout so a crash loses nothing; skipped when nothing changed.
+    /// Written half a second after a layout (see `scheduleSave`) and on quit; skipped when nothing changed.
     private func save() {
         guard pendingRestore == nil else { return }
         let names = config.workspaces

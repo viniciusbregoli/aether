@@ -9,14 +9,21 @@ final class Animator: NSObject {
         let window: Window
         let from: CGRect
         let to: CGRect
-        let start: CFTimeInterval
+        /// Set by the first frame, not by `animate`: the caller usually has more main-thread work
+        /// (focusing, the rest of the layout) before frames can run, and a clock started earlier
+        /// would make the first visible frame skip a large part of the glide.
+        var start: CFTimeInterval?
         let duration: Double
         let curve: AnimationCurve
         var resized = false
         let completion: (() -> Void)?
 
+        func progress(at now: CFTimeInterval) -> Double {
+            start.map { (now - $0) / duration } ?? 0
+        }
+
         func rect(at now: CFTimeInterval) -> CGRect {
-            lerp(from, to, curve.value(at: (now - start) / duration))
+            lerp(from, to, curve.value(at: progress(at: now)))
         }
     }
 
@@ -30,6 +37,12 @@ final class Animator: NSObject {
     var onFrame: ((CGWindowID, CGRect) -> Void)?
 
     func isAnimating(_ id: CGWindowID) -> Bool { animations[id] != nil }
+    var isBusy: Bool { !animations.isEmpty }
+    /// Seconds until the last running glide ends.
+    var remaining: Double {
+        let now = CACurrentMediaTime()
+        return animations.values.map { $0.duration * (1 - min(1, $0.progress(at: now))) }.max() ?? 0
+    }
     func target(of id: CGWindowID) -> CGRect? { animations[id]?.to }
 
     /// `from` pre-positions the window (used for slide-ins); nil starts from where it is now.
@@ -52,15 +65,18 @@ final class Animator: NSObject {
         }
         disableEnhanced(window.pid)
         // A parked window can have another size than the one it slides in with; sizing it while it is
-        // still off screen leaves only position writes for the slide.
-        if let from { window.setFrame(from) }
+        // still off screen leaves only position writes for the slide. Usually it kept its size, and a
+        // move alone spares the app a relayout.
+        if let from {
+            if window.frame?.size == from.size { window.setPosition(from.origin) } else { window.setFrame(from) }
+        }
         let shrinking = resizesAtStart(from: start, to: to)
         if shrinking { window.setSize(to.size) }
-        animations[window.id] = Animation(window: window, from: start, to: to, start: now,
+        animations[window.id] = Animation(window: window, from: start, to: to, start: nil,
                                            duration: config.animationDuration, curve: config.animationCurve,
                                            resized: shrinking, completion: completion)
         if link == nil, let screen = NSScreen.screens.first {
-            link = screen.displayLink(target: self, selector: #selector(tick))
+            link = screen.displayLink(target: self, selector: #selector(tick(_:)))
             link?.add(to: .main, forMode: .common)
         }
     }
@@ -107,10 +123,30 @@ final class Animator: NSObject {
         for pid in enhanced { restoreEnhanced(pid) }
     }
 
-    @objc private func tick() {
+    /// Draws the first frame of glides that haven't started yet now, instead of waiting a frame or
+    /// two for the display link to fire. Callers that set up glides and then have more slow work
+    /// (focusing a window) call this in between.
+    func startPending() {
+        guard animations.values.contains(where: { $0.start == nil }) else { return }
         let now = CACurrentMediaTime()
+        // A display link that hasn't fired yet may not know its refresh interval.
+        let frame = link?.duration ?? 0
+        advance(now: now, shown: now + (frame > 0 ? frame : 1.0 / 60))
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        let now = CACurrentMediaTime()
+        // Positions are for when this frame reaches the screen, one refresh from now.
+        advance(now: now, shown: max(now, link.targetTimestamp))
+    }
+
+    private func advance(now: CFTimeInterval, shown: CFTimeInterval) {
         for (id, var a) in animations {
-            let t = (now - a.start) / a.duration
+            if a.start == nil {
+                a.start = now
+                animations[id] = a
+            }
+            let t = a.progress(at: shown)
             if t >= 1 {
                 animations[id] = nil
                 a.window.setFrame(a.to)
@@ -124,7 +160,7 @@ final class Animator: NSObject {
                 a.resized = true
                 animations[id] = a
             }
-            let r = a.rect(at: now)
+            let r = a.rect(at: shown)
             a.window.setPosition(r.origin)
             onFrame?(id, CGRect(origin: r.origin, size: a.resized ? a.to.size : a.from.size))
         }
