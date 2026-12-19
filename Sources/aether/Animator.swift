@@ -36,7 +36,10 @@ final class Animator: NSObject {
     /// A new animation on the same window replaces the old one and drops its completion.
     func animate(_ window: Window, from: CGRect? = nil, to: CGRect, completion: (() -> Void)? = nil) {
         let now = CACurrentMediaTime()
-        let inFlight = animations[window.id]?.rect(at: now)
+        // Position glides, but size only changes at the resize write: start from the size the window has.
+        let inFlight = animations[window.id].map { a in
+            CGRect(origin: a.rect(at: now).origin, size: a.resized ? a.to.size : a.from.size)
+        }
         guard let start = from ?? inFlight ?? window.frame, start != to,
               config.animationsEnabled, config.animationDuration > 0 else {
             animations[window.id] = nil
