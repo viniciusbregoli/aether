@@ -59,14 +59,18 @@ import Testing
 
 @Test func pointerChoiceRightAroundACloseIsKept() {
     // Pointer after the close scan, and pointer before a late scan: both the user's choice.
-    #expect(!holdsCloseFocus(on: 2, at: 10.4, closedAt: 10, pointer: (2, 10.3)))
-    #expect(!holdsCloseFocus(on: 2, at: 10.4, closedAt: 10.35, pointer: (2, 10.3)))
+    #expect(!holdsCloseFocus(on: 2, at: 10.4, closedAt: 10, pointer: (2, 10.3), switchedAt: nil))
+    #expect(!holdsCloseFocus(on: 2, at: 10.4, closedAt: 10.35, pointer: (2, 10.3), switchedAt: nil))
     // macOS focusing another window, or a window the pointer chose long before: held.
-    #expect(holdsCloseFocus(on: 3, at: 10.4, closedAt: 10, pointer: (2, 10.3)))
-    #expect(holdsCloseFocus(on: 2, at: 10.4, closedAt: 10, pointer: (2, 5)))
-    #expect(holdsCloseFocus(on: 2, at: 10.4, closedAt: 10, pointer: nil))
+    #expect(holdsCloseFocus(on: 3, at: 10.4, closedAt: 10, pointer: (2, 10.3), switchedAt: nil))
+    #expect(holdsCloseFocus(on: 2, at: 10.4, closedAt: 10, pointer: (2, 5), switchedAt: nil))
+    #expect(holdsCloseFocus(on: 2, at: 10.4, closedAt: 10, pointer: nil, switchedAt: nil))
+    // The pointer chose 2, then the user switched workspaces before the close: macOS focusing 2 is held.
+    #expect(holdsCloseFocus(on: 2, at: 10.4, closedAt: 10.2, pointer: (2, 10), switchedAt: 10.1))
+    // A switch before the pointer choice leaves it standing.
+    #expect(!holdsCloseFocus(on: 2, at: 10.4, closedAt: 10, pointer: (2, 10.3), switchedAt: 10.1))
     // No close: nothing to hold.
-    #expect(!holdsCloseFocus(on: 3, at: 10.4, closedAt: nil, pointer: nil))
+    #expect(!holdsCloseFocus(on: 3, at: 10.4, closedAt: nil, pointer: nil, switchedAt: nil))
 }
 
 @Test func onlyWindowMenuItemsCountAsNewWindow() {

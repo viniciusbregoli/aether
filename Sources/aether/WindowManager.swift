@@ -365,7 +365,7 @@ final class WindowManager {
         var ruleMoved: Set<CGWindowID> = []
         if let focused, let ws = workspace(of: focused), ws != current {
             let hidden = !shown.values.contains(ws)
-            if holdsCloseFocus(on: focused, at: now, closedAt: closedAt, pointer: pointerFocused)
+            if holdsCloseFocus(on: focused, at: now, closedAt: closedAt, pointer: pointerFocused, switchedAt: switchedAt)
                 || hidden && (leftFullscreen.isHeld(focused, at: now) || isSwitchSettling(at: now, switchedAt: switchedAt)) {
                 ruleMoved.insert(focused)
             }

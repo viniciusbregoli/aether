@@ -72,10 +72,12 @@ public func isCloseSettling(at now: Double, closedAt: Double?) -> Bool {
 
 /// Whether focus on `focused`, a window of another workspace, is close fallout to ignore. A window
 /// focus follows mouse chose within the same span is the user's choice, whether the scan that saw
-/// the close came before or after it. An older pointer choice no longer counts.
-public func holdsCloseFocus(on focused: UInt32, at now: Double, closedAt: Double?, pointer: (id: UInt32, at: Double)?) -> Bool {
+/// the close came before or after it. An older pointer choice, or one a workspace switch has
+/// replaced since, no longer counts.
+public func holdsCloseFocus(on focused: UInt32, at now: Double, closedAt: Double?, pointer: (id: UInt32, at: Double)?,
+                            switchedAt: Double?) -> Bool {
     guard isCloseSettling(at: now, closedAt: closedAt) else { return false }
-    guard let pointer, pointer.id == focused else { return true }
+    guard let pointer, pointer.id == focused, switchedAt.map({ $0 <= pointer.at }) ?? true else { return true }
     return now - pointer.at >= closeSettleSeconds
 }
 
