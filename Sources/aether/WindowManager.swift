@@ -711,6 +711,7 @@ final class WindowManager {
             }
         }
         appeared.removeAll()
+        animator.startPending()
         updateBorder()
         updateDim()
         updateTray()
