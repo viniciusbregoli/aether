@@ -37,6 +37,8 @@ final class WindowManager {
     private var ratios: [Int: [CGFloat]] = [:]
     private var scrollOffsets: [Int: CGFloat] = [:]
     private var fullscreen: Set<CGWindowID> = []
+    /// Where a floating window was before `fullscreen`, to go back there.
+    private var floatingFrames: [CGWindowID: CGRect] = [:]
     /// Windows on a native fullscreen Space. Like AeroSpace and rift, they stay in their workspace
     /// so they can't be lost or reassigned on the way out; layout just leaves them alone. Focusing
     /// one brings its Space back, which is how switching to its workspace returns to it.
@@ -329,6 +331,7 @@ final class WindowManager {
         fullscreen.subtract(gone)
         nativeFullscreen.subtract(gone)
         for id in gone {
+            floatingFrames[id] = nil
             animator.cancel(id)
             reportedFrames[id] = nil
             windows[id]?.placement.cancel()
@@ -639,11 +642,16 @@ final class WindowManager {
             lastMonitor[ws] = monitorId
             lastShown[monitorId] = ws
             let offset = ws == current ? distance : .zero
-            let area = workArea(of: ws)
+            // Fullscreen covers the whole visible frame, gaps included, so it shows on a lone window too.
+            let full = screen(ws)
             for (id, frame) in zip(tiled(in: ws), tiledFrames(of: ws)) where id != dragging {
-                place(id, fullscreen.contains(id) ? area : frame, offset)
+                place(id, fullscreen.contains(id) ? full : frame, offset)
             }
-            for id in workspaces[ws] where floating.contains(id) && parked.contains(id) && !nativeFullscreen.contains(id) {
+            for id in workspaces[ws] where floating.contains(id) && fullscreen.contains(id) && !nativeFullscreen.contains(id) {
+                place(id, full, offset)
+            }
+            for id in workspaces[ws] where floating.contains(id) && parked.contains(id) && !fullscreen.contains(id)
+                && !nativeFullscreen.contains(id) {
                 guard let window = windows[id], !window.placement.pending else { continue }
                 window.placement.request(bundleId: window.bundleId, restoring: true, screen: { [self] in
                     guard !isScreenLocked, workspace(of: id) == ws, floating.contains(id), parked.contains(id),
@@ -716,8 +724,8 @@ final class WindowManager {
                 let layout: String
                 if nativeFullscreen.contains(id) { layout = "macOS fullscreen" }
                 else if appControlsSize(window.bundleId) { layout = "App-sized" }
-                else if floating.contains(id) { layout = "Floating" }
                 else if fullscreen.contains(id) { layout = "Aether fullscreen" }
+                else if floating.contains(id) { layout = "Floating" }
                 else { layout = layoutKind(of: ws).rawValue }
                 return TrayWindow(id: id, app: appName(window), title: window.key.title, layout: layout)
             }
@@ -806,7 +814,8 @@ final class WindowManager {
             layouts[current] = nil
             ratios[current] = nil
             scrollOffsets[current] = nil
-            fullscreen.subtract(workspaces[current])
+            // Floating windows have no tile to go back to; they keep theirs until toggled.
+            fullscreen.subtract(tiled)
             layout()
         case .closeAllButCurrent: closeAllButFocused()
         case .reload: reloadConfig()
@@ -932,10 +941,19 @@ final class WindowManager {
     }
 
     private func toggleFullscreen() {
-        guard let id = focusedId, tiled.contains(id) else { return }
-        if fullscreen.remove(id) == nil { fullscreen.insert(id) }
+        guard let id = focusedId, let window = windows[id], workspace(of: id) == current, !nativeFullscreen.contains(id),
+              !appControlsSize(window.bundleId) else { return }
+        if fullscreen.remove(id) == nil {
+            fullscreen.insert(id)
+            if floating.contains(id) { floatingFrames[id] = animator.target(of: id) ?? window.frame }
+        } else if floating.contains(id) {
+            // Restored from saved state, a fullscreen floating window has no frame to go back to.
+            let screen = screenRect
+            animator.animate(window, to: floatingFrames.removeValue(forKey: id)
+                ?? screen.insetBy(dx: screen.width * 0.2, dy: screen.height * 0.2))
+        }
         layout()
-        windows[id]?.focus()
+        window.focus()
     }
 
     private func closeAllButFocused() {
@@ -1016,6 +1034,9 @@ final class WindowManager {
         guard let id = focusedId, let window = windows[id], workspace(of: id) == current,
               !appControlsSize(window.bundleId) else { return }
         window.placement.cancel()
+        // The toggled window leaves fullscreen, or layout would keep it covering the screen.
+        fullscreen.remove(id)
+        floatingFrames[id] = nil
         if floating.remove(id) == nil {
             floating.insert(id)
             let screen = screenRect

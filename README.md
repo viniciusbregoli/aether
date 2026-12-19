@@ -56,7 +56,7 @@ To quit, press `alt-shift-semicolon` then `q`, use the menu bar item, or Ctrl-C.
 | `alt-shift-h/j/k/l` | swap with the neighbour in that direction |
 | `alt-minus` / `alt-equal` | shrink / grow the focused window |
 | `alt-slash` / `alt-comma` | dwindle / accordion layout |
-| `alt-f` | fullscreen |
+| `alt-f` | fullscreen: the focused window, tiled or floating, covers the screen without gaps; again to undo |
 | `alt-tab` | previous workspace |
 | `alt-shift-semicolon` | service mode: `esc` reload config, `r` reset layout, `f` toggle floating, `backspace` close other windows, `q` quit |
 
