@@ -110,6 +110,7 @@ final class WindowManager {
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [unowned self] note in
             activatedPid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
+            borderFollowsFocus()
             scheduleRefresh(followFocus: true)
         }
         // A launching app answers AX late and may show its first window before it sends any
@@ -174,6 +175,7 @@ final class WindowManager {
                 scheduleRefresh()
             }
         case kAXFocusedWindowChangedNotification:
+            borderFollowsFocus()
             scheduleRefresh(followFocus: true)
         case kAXUIElementDestroyedNotification:
             // The app activated next can be reported before the scan that sees this window gone.
@@ -216,6 +218,15 @@ final class WindowManager {
         let follow = followFocusOnRefresh
         followFocusOnRefresh = false
         refresh(followFocus: follow)
+    }
+
+    /// Moves the border to a newly focused window of this workspace right away; the scan that
+    /// follows a focus change runs at least 50 ms later.
+    private func borderFollowsFocus() {
+        guard let id = focusedId, id != borderTarget, windows[id] != nil, workspace(of: id) == current,
+              !parked.contains(id) else { return }
+        updateBorder()
+        updateDim()
     }
 
     private func updateMouseMonitor() {
