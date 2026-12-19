@@ -9,7 +9,8 @@ private func detachedWindow() -> Window {
     Window(id: 1, pid: 0, bundleId: "test", ax: AXUIElementCreateSystemWide())
 }
 
-@Test func glideClockStartsAtTheFirstFrame() throws {
+// On the main actor, like aether, so the display link can't run frames while the test sleeps.
+@MainActor @Test func glideClockStartsAtTheFirstFrame() throws {
     // The user's config could turn animations off or make them very short.
     let saved = config
     config = try Settings.parse(defaultConfig)
