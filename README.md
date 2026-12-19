@@ -205,7 +205,29 @@ aether list-workspaces --occupied   # those with windows, plus the current one
 aether list-windows                 # <window id> | <workspace> | <app> | <title>
 aether list-windows --workspace 2
 aether list-windows --focused       # windows of the current workspace
+aether list-windows --json          # any list command as JSON, with ids, apps and visibility
 aether --help
+```
+
+Scripts and agents should name windows by id instead of acting on the focused one, which is whatever was clicked last. These commands reply with one line of JSON, or an error and status 1 for an unknown window or workspace:
+
+```sh
+aether open-app "Google Chrome"             # new window on an empty hidden workspace
+aether open-app --workspace Y com.mitchellh.ghostty
+aether move-node-to-workspace --window-id 9338 X
+aether focus --window-id 9338               # switches to its workspace; prints previous_workspace
+aether workspace --exact 2                  # back there, ignoring workspace-auto-back-and-forth
+aether close --window-id 9338
+```
+
+`open-app` takes an app name, bundle id or `.app` path. It picks the last workspace that is empty and shown on no monitor, opens the window there and replies once it exists (up to 10 seconds), so the window never shows up on your workspace and focus stays where it is. A running app gets a new window through its New Window menu item, which works while it stays in the background; an app without one is refused.
+
+### Agents (MCP)
+
+`aether mcp` serves the same commands as [Model Context Protocol](https://modelcontextprotocol.io) tools over stdin and stdout: `list_workspaces`, `list_windows`, `open_app`, `move_window`, `focus_window`, `switch_workspace` and `close_window`. Its instructions tell agents the rules: open apps with `open_app`, address windows by id, never take over your workspace, switch back after `focus_window`, and close only what they opened. Register it with your agent as a stdio server, for example:
+
+```sh
+claude mcp add aether -- aether mcp
 ```
 
 Unknown commands print an error and exit with status 1, and so does any call while aether is not running. Starting a second aether prints a message and exits.

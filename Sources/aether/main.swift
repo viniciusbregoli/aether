@@ -1,5 +1,9 @@
 import AppKit
 
+if CommandLine.arguments.dropFirst() == ["mcp"] {
+    runMCP()
+}
+
 // Client mode must not touch Accessibility or start any UI.
 if CommandLine.arguments.count > 1 {
     runClient(Array(CommandLine.arguments.dropFirst()))

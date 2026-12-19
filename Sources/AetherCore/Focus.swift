@@ -90,3 +90,11 @@ public func isNewWindowItem(title: String) -> Bool {
     let window = ["window", "janela", "ventana", "fenêtre", "fenster", "finestra", "venster"]
     return new.contains { lowered.contains($0) } && window.contains { lowered.contains($0) }
 }
+
+/// The menu item `open-app` presses: a New Window item whatever its shortcut (editors keep it on
+/// cmd-shift-N), but not a private or incognito one, which a browser lists right after it.
+public func isPlainNewWindowItem(title: String) -> Bool {
+    let lowered = title.lowercased()
+    let privateWords = ["private", "privad", "privé", "privat", "incognito", "anônim", "anónim"]
+    return isNewWindowItem(title: title) && !privateWords.contains { lowered.contains($0) }
+}

@@ -64,6 +64,9 @@ final class WindowManager {
     private var activatedPid: pid_t?
     /// cmd-N sent to this app for this workspace, until its window shows up or the fallback runs.
     private var pendingNewWindow: (pid: pid_t, workspace: Int)?
+    /// `open-app` requests waiting for their app's next window, see `openApp`.
+    private var routes: [Route] = []
+    private var routeCount = 0
     /// `cmdNOpensWindow` per app, since walking a menu bar takes up to a few hundred ms.
     private var cmdNOpensWindowCache: [pid_t: Bool] = [:]
     private var mode = "main"
@@ -365,7 +368,9 @@ final class WindowManager {
         var ruleMoved: Set<CGWindowID> = []
         if let focused, let ws = workspace(of: focused), ws != current {
             let hidden = !shown.values.contains(ws)
-            if holdsCloseFocus(on: focused, at: now, closedAt: closedAt, pointer: pointerFocused, switchedAt: switchedAt)
+            // An app aether is opening a window for may bring one of its others forward first.
+            let opening = routes.contains { $0.bundleId == windows[focused]?.bundleId }
+            if opening || holdsCloseFocus(on: focused, at: now, closedAt: closedAt, pointer: pointerFocused, switchedAt: switchedAt)
                 || hidden && (leftFullscreen.isHeld(focused, at: now) || isSwitchSettling(at: now, switchedAt: switchedAt)) {
                 ruleMoved.insert(focused)
             }
@@ -373,7 +378,9 @@ final class WindowManager {
         // Windows of an app still being restored wait for their saved slot instead of landing here.
         for id in alive.keys.sorted() where workspace(of: id) == nil && !restoreWaitingApps.contains(alive[id]!.bundleId) {
             let window = alive[id]!
-            let (isFloating, target) = classify(window)
+            var (isFloating, target) = classify(window)
+            let route = routes.firstIndex { $0.bundleId == window.bundleId && !$0.known.contains(id) }
+            if let route { target = routes[route].workspace }
             if target == current {
                 // Like Hyprland's dwindle, a new window goes right after the focused one.
                 let ws = workspaces[current]
@@ -385,6 +392,10 @@ final class WindowManager {
             }
             if pendingNewWindow?.pid == window.pid { pendingNewWindow = nil }
             if isFloating { floating.insert(id) } else if shown.values.contains(target) { appeared.insert(id) }
+            if let route {
+                routes.remove(at: route).reply(0, encodeJSON(WindowResult(windowId: id, workspace: config.workspaces[target],
+                                                                          app: appName(window))))
+            }
         }
         windows = alive
 
@@ -836,17 +847,135 @@ final class WindowManager {
     }
 
     /// Answers a command line query, or nil when it names a workspace that doesn't exist.
-    func answer(_ query: Query) -> String? {
+    func answer(_ query: Query, json: Bool = false) -> String? {
         let names = config.workspaces
+        let listed: [Int]
         switch query {
-        case .workspaces: return lines(names)
-        case .focusedWorkspace: return lines([names[current]])
-        case .occupiedWorkspaces:
-            return lines(names.indices.filter { $0 == current || !workspaces[$0].isEmpty }.map { names[$0] })
-        case .windows: return lines(names.indices.flatMap(windowLines(in:)))
-        case .focusedWindows: return lines(windowLines(in: current))
-        case .windowsIn(let name): return names.firstIndex(of: name).map { lines(windowLines(in: $0)) }
+        case .workspaces, .windows: listed = Array(names.indices)
+        case .focusedWorkspace, .focusedWindows: listed = [current]
+        case .occupiedWorkspaces: listed = names.indices.filter { $0 == current || !workspaces[$0].isEmpty }
+        case .windowsIn(let name):
+            guard let ws = names.firstIndex(of: name) else { return nil }
+            listed = [ws]
         }
+        switch query {
+        case .workspaces, .focusedWorkspace, .occupiedWorkspaces:
+            guard json else { return lines(listed.map { names[$0] }) }
+            return encodeJSON(listed.map { ws in
+                WorkspaceInfo(name: names[ws], focused: ws == current, visible: shown.values.contains(ws),
+                              monitor: monitor(showing: ws)?.name, windows: workspaces[ws].count)
+            })
+        case .windows, .focusedWindows, .windowsIn:
+            guard json else { return lines(listed.flatMap(windowLines(in:))) }
+            let focused = focusedId
+            return encodeJSON(listed.flatMap { ws in
+                workspaces[ws].compactMap { id -> WindowInfo? in
+                    guard let window = windows[id] else { return nil }
+                    return WindowInfo(id: id, workspace: names[ws], app: appName(window), bundleId: window.bundleId,
+                                      title: window.ax.get(kAXTitleAttribute) ?? "", focused: id == focused,
+                                      visible: shown.values.contains(ws) && !parked.contains(id), floating: floating.contains(id))
+                }
+            })
+        }
+    }
+
+    // MARK: Window requests
+
+    func handle(_ request: WindowRequest, reply: @escaping (Int, String) -> Void) {
+        guard !isScreenLocked else { return reply(1, "the screen is locked\n") }
+        func result(_ id: CGWindowID, in name: String? = nil, previous: String? = nil) -> String {
+            encodeJSON(WindowResult(windowId: id, workspace: name ?? workspace(of: id).map { config.workspaces[$0] } ?? "",
+                                    app: windows[id].map(appName) ?? "", previousWorkspace: previous))
+        }
+        switch request {
+        case .focus(let id):
+            guard let ws = workspace(of: id) else { return reply(1, "no window \(id)\n") }
+            let previous = currentName
+            if ws == current { focus(id) } else { switchTo(ws, focusing: id) }
+            reply(0, result(id, previous: previous))
+        case .move(let id, let name):
+            guard workspace(of: id) != nil else { return reply(1, "no window \(id)\n") }
+            guard let ws = config.workspaces.firstIndex(of: name) else { return reply(1, "no workspace '\(name)'\n") }
+            moveWindow(id, to: ws)
+            guard workspace(of: id) != ws else { return reply(0, result(id)) }
+            // A floating window going to another monitor moves once AX takes the new position,
+            // within three tries 0.15s apart; it stays where it was if they all fail.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in
+                guard workspace(of: id) == ws else { return reply(1, "window \(id) could not be moved to \(name)\n") }
+                reply(0, result(id))
+            }
+        case .close(let id):
+            guard let window = windows[id], workspace(of: id) != nil else { return reply(1, "no window \(id)\n") }
+            let output = result(id)
+            guard let button: AXUIElement = window.ax.get(kAXCloseButtonAttribute),
+                  AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else {
+                return reply(1, "window \(id) can't be closed\n")
+            }
+            reply(0, output)
+        case .open(let app, let name):
+            openApp(app, on: name, reply: reply)
+        case .workspace(let name):
+            guard let ws = config.workspaces.firstIndex(of: name) else { return reply(1, "no workspace '\(name)'\n") }
+            let previous = currentName
+            switchTo(ws)
+            reply(0, encodeJSON(["workspace": name, "previous_workspace": previous]))
+        }
+    }
+
+    /// Opens a new window of `spec` (a name, bundle id or .app path) straight on a workspace no
+    /// monitor shows, so the user's workspace and focus stay as they are. The app's next window is
+    /// routed there by `refresh` and the reply waits for it.
+    private func openApp(_ spec: String, on name: String?, reply: @escaping (Int, String) -> Void) {
+        guard let url = applicationURL(spec), let bundleId = Bundle(url: url)?.bundleIdentifier else {
+            return reply(1, "no app '\(spec)'\n")
+        }
+        guard !routes.contains(where: { $0.bundleId == bundleId }) else {
+            return reply(1, "\(spec) is already opening a window; wait for that reply\n")
+        }
+        let target: Int
+        if let name {
+            guard let ws = config.workspaces.firstIndex(of: name) else { return reply(1, "no workspace '\(name)'\n") }
+            target = ws
+        } else {
+            guard let ws = emptyWorkspace(count: workspaces.count, occupied: Set(workspaces.indices.filter { !workspaces[$0].isEmpty }),
+                                          shown: Set(shown.values), reserved: Set(routes.map(\.workspace))) else {
+                return reply(1, "no empty hidden workspace left\n")
+            }
+            target = ws
+        }
+        routeCount += 1
+        let route = Route(id: routeCount, bundleId: bundleId, workspace: target,
+                          known: Set(windows.values.filter { $0.bundleId == bundleId }.map(\.id)), reply: reply)
+        routes.append(route)
+        func fail(_ message: String) {
+            guard let i = routes.firstIndex(where: { $0.id == route.id }) else { return }
+            routes.remove(at: i).reply(1, message + "\n")
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { fail("\(spec) opened no new window within 10 seconds") }
+        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).first(where: { $0.activationPolicy == .regular }) {
+            if pressNewWindowItem(running.processIdentifier) { return }
+            // With windows already, launching it again would only bring one of them forward.
+            if windows.values.contains(where: { $0.pid == running.processIdentifier }) {
+                return fail("\(spec) has no New Window menu item")
+            }
+        }
+        // Launching it, or reopening it with no windows, opens its first window. Not activating it
+        // keeps focus with the user.
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, error in
+            guard let error else { return }
+            DispatchQueue.main.async { fail("can't open \(spec): \(error.localizedDescription)") }
+        }
+    }
+
+    private func applicationURL(_ spec: String) -> URL? {
+        if spec.hasSuffix(".app"), FileManager.default.fileExists(atPath: spec) { return URL(fileURLWithPath: spec) }
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: spec) { return url }
+        if let url = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == spec })?.bundleURL { return url }
+        let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities",
+                       NSHomeDirectory() + "/Applications", "/System/Library/CoreServices"]
+        return folders.map { URL(fileURLWithPath: "\($0)/\(spec).app") }.first { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     private func lines(_ items: [String]) -> String {
@@ -1008,7 +1137,8 @@ final class WindowManager {
     private func moveWindow(_ id: CGWindowID, to ws: Int, report: Bool = false) {
         guard let from = workspace(of: id), from != ws, workspaces.indices.contains(ws), let window = windows[id] else { return }
         window.placement.cancel()
-        guard floating.contains(id), !nativeFullscreen.contains(id), monitor(showing: ws) != nil else {
+        // A parked window has no on-screen frame to carry over; layout places it once it's shown.
+        guard floating.contains(id), !nativeFullscreen.contains(id), !parked.contains(id), monitor(showing: ws) != nil else {
             return commitMove(id, from: from, to: ws, report: report)
         }
         window.placement.request(bundleId: window.bundleId, restoring: false, screen: { [self] in
@@ -1193,6 +1323,15 @@ final class WindowManager {
         restoreWaitingApps = Set(deferred.map { entries[waiting[$0]].1.key.bundleId })
         return !deferred.isEmpty
     }
+}
+
+private struct Route {
+    let id: Int
+    let bundleId: String
+    let workspace: Int
+    /// The app's windows before the request, which are not the one it asked for.
+    let known: Set<CGWindowID>
+    let reply: (Int, String) -> Void
 }
 
 private struct SavedState: Codable {

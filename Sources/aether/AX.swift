@@ -151,6 +151,30 @@ func cmdNOpensWindow(_ pid: pid_t) -> Bool? {
     return unreadable ? nil : false
 }
 
+/// Presses the app's New Window menu item, found by title in its menus and their first submenus.
+/// Unlike a cmd-N keystroke this works while the app is in the background, which is where
+/// `open-app` leaves it.
+func pressNewWindowItem(_ pid: pid_t) -> Bool {
+    func search(_ menu: AXUIElement, depth: Int) -> AXUIElement? {
+        for item in menu.get(kAXChildrenAttribute) as [AXUIElement]? ?? [] {
+            if (item.get(kAXEnabledAttribute) as Bool?) != false, isPlainNewWindowItem(title: item.get(kAXTitleAttribute) ?? "") {
+                return item
+            }
+            if depth > 0, let submenu = (item.get(kAXChildrenAttribute) as [AXUIElement]?)?.first,
+               let found = search(submenu, depth: depth - 1) {
+                return found
+            }
+        }
+        return nil
+    }
+    guard let bar: AXUIElement = AXUIElementCreateApplication(pid).get(kAXMenuBarAttribute) else { return false }
+    for top in bar.get(kAXChildrenAttribute) as [AXUIElement]? ?? [] {
+        guard let menu = (top.get(kAXChildrenAttribute) as [AXUIElement]?)?.first, let item = search(menu, depth: 1) else { continue }
+        return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+    }
+    return false
+}
+
 /// Sends cmd-N to an app, which is "new window" in most of them.
 func requestNewWindow(_ pid: pid_t) {
     for keyDown in [true, false] {
