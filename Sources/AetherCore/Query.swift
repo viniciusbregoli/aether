@@ -41,6 +41,9 @@ public enum WindowRequest: Equatable, Sendable {
     case focus(UInt32)
     case move(UInt32, to: String)
     case close(UInt32)
+    /// Shows a workspace even when it is already current, where `workspace` with
+    /// `workspace-auto-back-and-forth` would go back to the previous one.
+    case workspace(String)
     /// Opens a new window of the app on `workspace`, or on an empty hidden one.
     case open(app: String, workspace: String?)
 }
@@ -68,6 +71,7 @@ public func parseWindowRequest(_ command: String) -> WindowRequest? {
         guard !app.isEmpty, !app.hasPrefix("--") else { return nil }
         return .open(app: app, workspace: workspace)
     }
+    if name == "workspace", args.count == 2, args[0] == "--exact" { return .workspace(args[1]) }
     guard let flag = args.firstIndex(of: "--window-id"), args.indices.contains(flag + 1),
           let id = UInt32(args[flag + 1]), id > 0 else { return nil }
     args.removeSubrange(flag...flag + 1)

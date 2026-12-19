@@ -63,7 +63,7 @@ private func callTool(_ transport: Transport, _ name: String, _ arguments: [Stri
         "open-app --workspace web Google Chrome",
         "move-node-to-workspace --window-id 42 3",
         "focus --window-id 42",
-        "workspace 1",
+        "workspace --exact 1",
         "close --window-id 42",
     ])
 }

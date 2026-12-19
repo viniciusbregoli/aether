@@ -21,6 +21,8 @@ commands:
   focus --window-id <id>           switch to the window's workspace; prints JSON
                                    with previous_workspace
   close --window-id <id>
+  workspace --exact <name>         switch even with auto back-and-forth on;
+                                   prints JSON with previous_workspace
   mcp                              serve the Model Context Protocol on
                                    stdin/stdout for AI agents
 """

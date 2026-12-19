@@ -91,7 +91,7 @@ private let tools: [Tool] = [
     Tool(name: "switch_workspace",
          description: "Switch the focused monitor to a workspace. Use it to return to previous_workspace after focus_window.",
          properties: ["name": stringProperty("Workspace name.")], required: ["name"]) { args in
-        "workspace \(try text(args, "name"))"
+        "workspace --exact \(try text(args, "name"))"
     },
     Tool(name: "close_window",
          description: "Close a window you opened. Never close the user's windows.",

@@ -914,6 +914,11 @@ final class WindowManager {
             reply(0, output)
         case .open(let app, let name):
             openApp(app, on: name, reply: reply)
+        case .workspace(let name):
+            guard let ws = config.workspaces.firstIndex(of: name) else { return reply(1, "no workspace '\(name)'\n") }
+            let previous = currentName
+            switchTo(ws)
+            reply(0, encodeJSON(["workspace": name, "previous_workspace": previous]))
         }
     }
 

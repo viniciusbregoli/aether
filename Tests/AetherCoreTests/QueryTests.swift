@@ -47,6 +47,9 @@ import Testing
     #expect(parseWindowRequest("focus --window-id 0") == nil)
     #expect(parseWindowRequest("focus --window-id abc") == nil)
     #expect(parseWindowRequest("close --window-id 4 extra") == nil)
+    #expect(parseWindowRequest("workspace --exact 3") == .workspace("3"))
+    // Plain `workspace` stays a binding command, with its back-and-forth.
+    #expect(parseWindowRequest("workspace 3") == nil)
 }
 
 @Test func openAppTakesTheRestOfTheLineAsTheApp() {

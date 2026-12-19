@@ -216,6 +216,7 @@ aether open-app "Google Chrome"             # new window on an empty hidden work
 aether open-app --workspace Y com.mitchellh.ghostty
 aether move-node-to-workspace --window-id 9338 X
 aether focus --window-id 9338               # switches to its workspace; prints previous_workspace
+aether workspace --exact 2                  # back there, ignoring workspace-auto-back-and-forth
 aether close --window-id 9338
 ```
 
