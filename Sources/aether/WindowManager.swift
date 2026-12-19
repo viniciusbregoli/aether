@@ -949,8 +949,9 @@ final class WindowManager {
     }
 
     private func toggleFullscreen() {
+        // A window that refuses size writes would only be moved to the corner and pinned there.
         guard let id = focusedId, let window = windows[id], workspace(of: id) == current, !nativeFullscreen.contains(id),
-              !appControlsSize(window.bundleId) else { return }
+              !appControlsSize(window.bundleId), window.ax.isSettable(kAXSizeAttribute) else { return }
         if fullscreen.remove(id) == nil {
             fullscreen.insert(id)
             if floating.contains(id) { floatingFrames[id] = animator.target(of: id) ?? window.frame }
