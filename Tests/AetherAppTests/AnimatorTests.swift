@@ -2,6 +2,7 @@ import ApplicationServices
 import Foundation
 import Testing
 @testable import aether
+import AetherCore
 
 /// A window element of no app: AX writes to it fail, which the animator ignores.
 private func detachedWindow() -> Window {
@@ -9,7 +10,10 @@ private func detachedWindow() -> Window {
 }
 
 @Test func glideClockStartsAtTheFirstFrame() throws {
-    try #require(config.animationsEnabled && config.animationDuration > 0)
+    // The user's config could turn animations off or make them very short.
+    let saved = config
+    config = try Settings.parse(defaultConfig)
+    defer { config = saved }
     let animator = Animator()
     let window = detachedWindow()
     animator.animate(window, from: CGRect(x: -1000, y: 0, width: 400, height: 300),
