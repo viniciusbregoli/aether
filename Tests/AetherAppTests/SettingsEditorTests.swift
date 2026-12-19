@@ -53,3 +53,14 @@ import Testing
     editor.select(.apps)
     #expect(!editor.commands)
 }
+
+@Test func runningAppPickerListsMenuBarAppsButNotBackgroundOnes() {
+    let apps = pickableApps([
+        (.regular, "app.zen-browser.zen", "Zen"),
+        (.accessory, "com.vorssaint.utils", "Vorssaint"),
+        (.prohibited, "com.apple.helper", "Helper"),
+        (.regular, nil, "No bundle"),
+        (.regular, "app.zen-browser.zen", "Zen"),
+    ])
+    #expect(apps.map(\.id) == ["com.vorssaint.utils", "app.zen-browser.zen"])
+}
