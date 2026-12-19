@@ -36,6 +36,14 @@ extension AXUIElement {
         return value as? T
     }
 
+    /// Whether the element answers, and whether AX says it is gone for good. A session still
+    /// unlocking or a busy app fails with other errors, so it is neither.
+    var liveness: (alive: Bool, destroyed: Bool) {
+        var value: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(self, kAXRoleAttribute as CFString, &value)
+        return (result == .success, result == .invalidUIElement)
+    }
+
     var windowId: CGWindowID? {
         var id = CGWindowID(0)
         return _AXUIElementGetWindow(self, &id) == .success && id != 0 ? id : nil

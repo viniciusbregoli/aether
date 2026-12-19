@@ -51,12 +51,22 @@ final class Animator: NSObject {
         // A parked window can have another size than the one it slides in with; sizing it while it is
         // still off screen leaves only position writes for the slide.
         if let from { window.setFrame(from) }
+        let shrinking = resizesAtStart(from: start, to: to)
+        if shrinking { window.setSize(to.size) }
         animations[window.id] = Animation(window: window, from: start, to: to, start: now,
-                                           duration: config.animationDuration, curve: config.animationCurve, completion: completion)
+                                           duration: config.animationDuration, curve: config.animationCurve,
+                                           resized: shrinking, completion: completion)
         if link == nil, let screen = NSScreen.screens.first {
             link = screen.displayLink(target: self, selector: #selector(tick))
             link?.add(to: .main, forMode: .common)
         }
+    }
+
+    /// Puts a window at `to` right away, with no glide.
+    func jump(_ window: Window, to: CGRect) {
+        cancel(window.id)
+        window.setFrame(to)
+        onFrame?(window.id, to)
     }
 
     func cancel(_ id: CGWindowID) {

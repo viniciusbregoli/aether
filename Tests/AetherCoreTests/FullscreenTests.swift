@@ -3,13 +3,17 @@ import Testing
 
 @Test func aFullscreenWindowBetweenSpacesIsKeptWhileItStillAnswers() {
     // On another Space: out of sight, not closed.
-    #expect(keepsMissingWindow(onSomeSpace: true, inNativeFullscreen: false, elementAlive: true))
+    #expect(keepsMissingWindow(onSomeSpace: true, inNativeFullscreen: false, elementAlive: true, elementDestroyed: false))
     // Mid fullscreen transition WindowServer has it on no Space; dropping it would make it come
     // back as a new window on whatever workspace is focused by then.
-    #expect(keepsMissingWindow(onSomeSpace: false, inNativeFullscreen: true, elementAlive: true))
+    #expect(keepsMissingWindow(onSomeSpace: false, inNativeFullscreen: true, elementAlive: true, elementDestroyed: false))
     // Closed while fullscreen, and an ordinary window on no Space: gone.
-    #expect(!keepsMissingWindow(onSomeSpace: false, inNativeFullscreen: true, elementAlive: false))
-    #expect(!keepsMissingWindow(onSomeSpace: false, inNativeFullscreen: false, elementAlive: true))
+    #expect(!keepsMissingWindow(onSomeSpace: false, inNativeFullscreen: true, elementAlive: false, elementDestroyed: false))
+    #expect(!keepsMissingWindow(onSomeSpace: false, inNativeFullscreen: false, elementAlive: true, elementDestroyed: false))
+    // Closing: still on its Space for the close animation, but AX already calls it invalid.
+    #expect(!keepsMissingWindow(onSomeSpace: true, inNativeFullscreen: false, elementAlive: false, elementDestroyed: true))
+    // Unreadable for another reason (a session still unlocking, a busy app): kept.
+    #expect(keepsMissingWindow(onSomeSpace: true, inNativeFullscreen: false, elementAlive: false, elementDestroyed: false))
 }
 
 @Test func focusHoldCoversALateFocusThenLetsGo() {
