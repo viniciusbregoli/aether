@@ -242,6 +242,8 @@ final class WindowManager {
         // hides it on a lone window, so confirm with focusedId before focusing again.
         guard let id = windowUnderPointer(point, in: stack, ownPid: getpid(), focusable: focusable, focused: borderTarget),
               id != focusedId else { return }
+        // Pointing at a window is the user choosing it, even right after a close.
+        closedAt = nil
         windows[id]?.focus()
     }
 
