@@ -1,3 +1,5 @@
+import Foundation
+
 /// Read-only requests the command line can make, as opposed to `Action`s that change state.
 public enum Query: Equatable, Sendable {
     case workspaces
@@ -22,4 +24,118 @@ public func parseQuery(_ command: String) -> Query? {
     case ("list-windows", _) where args.count == 2 && args[0] == "--workspace": return .windowsIn(args[1])
     default: return nil
     }
+}
+
+/// `parseQuery` plus a `--json` flag anywhere after the command name.
+public func parseQueryRequest(_ command: String) -> (query: Query, json: Bool)? {
+    let words = command.split(separator: " ").map(String.init)
+    let json = words.dropFirst().contains("--json")
+    return parseQuery(words.filter { $0 != "--json" }.joined(separator: " ")).map { ($0, json) }
+}
+
+/// Requests for scripts and agents. They name a window by id instead of acting on the focused one,
+/// which is whatever the user or an app last clicked, and they reply with JSON or an error.
+public enum WindowRequest: Equatable, Sendable {
+    case focus(UInt32)
+    case move(UInt32, to: String)
+    case close(UInt32)
+    /// Opens a new window of the app on `workspace`, or on an empty hidden one.
+    case open(app: String, workspace: String?)
+}
+
+/// AeroSpace's spellings: `focus --window-id <id>`, `close --window-id <id>` and
+/// `move-node-to-workspace --window-id <id> <name>` (either order), plus aether's
+/// `open-app [--workspace <name>] <app>`, where the app is the rest of the line so names may have spaces.
+public func parseWindowRequest(_ command: String) -> WindowRequest? {
+    let words = command.split(separator: " ").map(String.init)
+    guard let name = words.first else { return nil }
+    var args = Array(words.dropFirst())
+    if name == "open-app" {
+        var workspace: String?
+        if args.first == "--workspace" {
+            guard args.count >= 2 else { return nil }
+            workspace = args[1]
+            args.removeFirst(2)
+        }
+        guard !args.isEmpty, !args[0].hasPrefix("--") else { return nil }
+        return .open(app: args.joined(separator: " "), workspace: workspace)
+    }
+    guard let flag = args.firstIndex(of: "--window-id"), args.indices.contains(flag + 1),
+          let id = UInt32(args[flag + 1]), id > 0 else { return nil }
+    args.removeSubrange(flag...flag + 1)
+    switch (name, args.count) {
+    case ("focus", 0): return .focus(id)
+    case ("close", 0): return .close(id)
+    case ("move-node-to-workspace", 1): return .move(id, to: args[0])
+    default: return nil
+    }
+}
+
+public struct WindowInfo: Codable, Equatable, Sendable {
+    public let id: UInt32
+    public let workspace: String
+    public let app: String
+    public let bundleId: String
+    public let title: String
+    public let focused: Bool
+    /// On a monitor now, as opposed to parked with a hidden workspace.
+    public let visible: Bool
+    public let floating: Bool
+
+    public init(id: UInt32, workspace: String, app: String, bundleId: String, title: String, focused: Bool, visible: Bool, floating: Bool) {
+        self.id = id
+        self.workspace = workspace
+        self.app = app
+        self.bundleId = bundleId
+        self.title = title
+        self.focused = focused
+        self.visible = visible
+        self.floating = floating
+    }
+}
+
+public struct WorkspaceInfo: Codable, Equatable, Sendable {
+    public let name: String
+    public let focused: Bool
+    public let visible: Bool
+    public let monitor: String?
+    public let windows: Int
+
+    public init(name: String, focused: Bool, visible: Bool, monitor: String?, windows: Int) {
+        self.name = name
+        self.focused = focused
+        self.visible = visible
+        self.monitor = monitor
+        self.windows = windows
+    }
+}
+
+/// The reply to a `WindowRequest`.
+public struct WindowResult: Codable, Equatable, Sendable {
+    public let windowId: UInt32
+    public let workspace: String
+    public let app: String
+    /// For `focus`: where the user was, to switch back to.
+    public let previousWorkspace: String?
+
+    public init(windowId: UInt32, workspace: String, app: String, previousWorkspace: String? = nil) {
+        self.windowId = windowId
+        self.workspace = workspace
+        self.app = app
+        self.previousWorkspace = previousWorkspace
+    }
+}
+
+/// One line of JSON with snake_case keys, the shape agents and `jq` expect.
+public func encodeJSON<T: Encodable>(_ value: T) -> String {
+    let encoder = JSONEncoder()
+    encoder.keyEncodingStrategy = .convertToSnakeCase
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    return (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) + "\n" } ?? "null\n"
+}
+
+/// The workspace `open-app` uses: empty, shown on no monitor, and not promised to another request.
+/// It counts from the end of the list, so the user's first workspaces stay free.
+public func emptyWorkspace(count: Int, occupied: Set<Int>, shown: Set<Int>, reserved: Set<Int>) -> Int? {
+    (0..<count).reversed().first { !occupied.contains($0) && !shown.contains($0) && !reserved.contains($0) }
 }
