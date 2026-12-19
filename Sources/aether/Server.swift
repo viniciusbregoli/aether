@@ -57,12 +57,15 @@ final class Server {
             .trimmingCharacters(in: .whitespaces)
 
         let wm = WindowManager.shared
-        if let query = parseQuery(line) {
-            if let output = wm.answer(query) {
+        if let (query, json) = parseQueryRequest(line) {
+            if let output = wm.answer(query, json: json) {
                 finish(client, code: 0, output)
             } else {
                 finish(client, code: 1, "unknown workspace in '\(line)'\n")
             }
+        } else if let request = parseWindowRequest(line) {
+            // `open-app` replies once its window shows up, so the connection stays open until then.
+            wm.handle(request) { [self] code, output in finish(client, code: code, output) }
         } else if let action = parseCommand(line) {
             // Reply first: `quit` exits the process.
             finish(client, code: 0, "")
