@@ -57,6 +57,18 @@ import Testing
     #expect(!isCloseSettling(at: 10, closedAt: nil))
 }
 
+@Test func pointerChoiceRightAroundACloseIsKept() {
+    // Pointer after the close scan, and pointer before a late scan: both the user's choice.
+    #expect(!holdsCloseFocus(on: 2, at: 10.4, closedAt: 10, pointer: (2, 10.3)))
+    #expect(!holdsCloseFocus(on: 2, at: 10.4, closedAt: 10.35, pointer: (2, 10.3)))
+    // macOS focusing another window, or a window the pointer chose long before: held.
+    #expect(holdsCloseFocus(on: 3, at: 10.4, closedAt: 10, pointer: (2, 10.3)))
+    #expect(holdsCloseFocus(on: 2, at: 10.4, closedAt: 10, pointer: (2, 5)))
+    #expect(holdsCloseFocus(on: 2, at: 10.4, closedAt: 10, pointer: nil))
+    // No close: nothing to hold.
+    #expect(!holdsCloseFocus(on: 3, at: 10.4, closedAt: nil, pointer: nil))
+}
+
 @Test func onlyWindowMenuItemsCountAsNewWindow() {
     #expect(isNewWindowItem(title: "New Window"))
     #expect(isNewWindowItem(title: "New Finder Window"))

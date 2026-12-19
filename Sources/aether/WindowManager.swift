@@ -18,9 +18,8 @@ final class WindowManager {
     private var switchedAt: Double?
     /// Uptime a window of a shown workspace last closed, see `isCloseSettling`.
     private var closedAt: Double?
-    /// The window focus follows mouse last chose. Pointing at it is the user's choice, so the
-    /// close hold doesn't apply to it, also when the scan that sees the closed window comes later.
-    private var pointerFocused: CGWindowID?
+    /// The window focus follows mouse last chose and when, see `holdsCloseFocus`.
+    private var pointerFocused: (id: CGWindowID, at: Double)?
     /// Monitors left to right, and the workspace each one shows.
     private var monitors: [Monitor] = []
     private var shown: [CGDirectDisplayID: Int] = [:]
@@ -245,7 +244,7 @@ final class WindowManager {
         // hides it on a lone window, so confirm with focusedId before focusing again.
         guard let id = windowUnderPointer(point, in: stack, ownPid: getpid(), focusable: focusable, focused: borderTarget),
               id != focusedId else { return }
-        pointerFocused = id
+        pointerFocused = (id, ProcessInfo.processInfo.systemUptime)
         windows[id]?.focus()
     }
 
@@ -366,7 +365,7 @@ final class WindowManager {
         var ruleMoved: Set<CGWindowID> = []
         if let focused, let ws = workspace(of: focused), ws != current {
             let hidden = !shown.values.contains(ws)
-            if isCloseSettling(at: now, closedAt: closedAt) && focused != pointerFocused
+            if holdsCloseFocus(on: focused, at: now, closedAt: closedAt, pointer: pointerFocused)
                 || hidden && (leftFullscreen.isHeld(focused, at: now) || isSwitchSettling(at: now, switchedAt: switchedAt)) {
                 ruleMoved.insert(focused)
             }
