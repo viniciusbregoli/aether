@@ -31,6 +31,9 @@ import Testing
     #expect(parseQueryRequest("list-workspaces --occupied")! == (.occupiedWorkspaces, false))
     #expect(parseQueryRequest("list-windows --json --bogus") == nil)
     #expect(parseQueryRequest("--json") == nil)
+    // A workspace named --json, with and without the flag.
+    #expect(parseQueryRequest("list-windows --workspace --json")! == (.windowsIn("--json"), false))
+    #expect(parseQueryRequest("list-windows --workspace --json --json")! == (.windowsIn("--json"), true))
 }
 
 @Test func parsesWindowRequestsById() {
@@ -49,6 +52,8 @@ import Testing
 @Test func openAppTakesTheRestOfTheLineAsTheApp() {
     #expect(parseWindowRequest("open-app Google Chrome") == .open(app: "Google Chrome", workspace: nil))
     #expect(parseWindowRequest("open-app --workspace Y com.mitchellh.ghostty") == .open(app: "com.mitchellh.ghostty", workspace: "Y"))
+    #expect(parseWindowRequest("open-app  /Applications/My  App.app ") == .open(app: "/Applications/My  App.app", workspace: nil))
+    #expect(parseWindowRequest("open-app --workspace  Y  Foo  Bar") == .open(app: "Foo  Bar", workspace: "Y"))
     #expect(parseWindowRequest("open-app") == nil)
     #expect(parseWindowRequest("open-app --workspace Y") == nil)
     #expect(parseWindowRequest("open-app --workspace") == nil)

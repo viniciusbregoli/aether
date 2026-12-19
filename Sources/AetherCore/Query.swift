@@ -26,11 +26,13 @@ public func parseQuery(_ command: String) -> Query? {
     }
 }
 
-/// `parseQuery` plus a `--json` flag anywhere after the command name.
+/// `parseQuery` plus a `--json` flag anywhere after the command name. A workspace may be named
+/// `--json`, so the word after `--workspace` is never the flag.
 public func parseQueryRequest(_ command: String) -> (query: Query, json: Bool)? {
     let words = command.split(separator: " ").map(String.init)
-    let json = words.dropFirst().contains("--json")
-    return parseQuery(words.filter { $0 != "--json" }.joined(separator: " ")).map { ($0, json) }
+    let flags = words.indices.filter { $0 > 0 && words[$0] == "--json" && words[$0 - 1] != "--workspace" }
+    let rest = words.indices.filter { !flags.contains($0) }.map { words[$0] }
+    return parseQuery(rest.joined(separator: " ")).map { ($0, !flags.isEmpty) }
 }
 
 /// Requests for scripts and agents. They name a window by id instead of acting on the focused one,
@@ -45,20 +47,26 @@ public enum WindowRequest: Equatable, Sendable {
 
 /// AeroSpace's spellings: `focus --window-id <id>`, `close --window-id <id>` and
 /// `move-node-to-workspace --window-id <id> <name>` (either order), plus aether's
-/// `open-app [--workspace <name>] <app>`, where the app is the rest of the line so names may have spaces.
+/// `open-app [--workspace <name>] <app>`, where the app is the rest of the line as written, so
+/// names and paths may have spaces, even several in a row.
 public func parseWindowRequest(_ command: String) -> WindowRequest? {
     let words = command.split(separator: " ").map(String.init)
     guard let name = words.first else { return nil }
     var args = Array(words.dropFirst())
     if name == "open-app" {
+        func dropWord(_ text: Substring) -> Substring {
+            text.drop { $0 == " " }.drop { $0 != " " }.drop { $0 == " " }
+        }
+        var rest = dropWord(Substring(command))
         var workspace: String?
         if args.first == "--workspace" {
             guard args.count >= 2 else { return nil }
             workspace = args[1]
-            args.removeFirst(2)
+            rest = dropWord(dropWord(rest))
         }
-        guard !args.isEmpty, !args[0].hasPrefix("--") else { return nil }
-        return .open(app: args.joined(separator: " "), workspace: workspace)
+        let app = String(rest).trimmingCharacters(in: .whitespaces)
+        guard !app.isEmpty, !app.hasPrefix("--") else { return nil }
+        return .open(app: app, workspace: workspace)
     }
     guard let flag = args.firstIndex(of: "--window-id"), args.indices.contains(flag + 1),
           let id = UInt32(args[flag + 1]), id > 0 else { return nil }
