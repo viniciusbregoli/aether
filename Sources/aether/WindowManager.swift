@@ -208,10 +208,11 @@ final class WindowManager {
     /// frames, so it waits for the glide to end. The wait is capped at 0.3 s so the scan after a
     /// workspace switch still lands inside `switchSettleSeconds`.
     private func runScheduledRefresh(waitingSince: CFTimeInterval?) {
-        let now = CACurrentMediaTime()
-        if animator.isBusy, now - (waitingSince ?? now) < 0.3 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + max(animator.remaining, 0.016)) { [self] in
-                runScheduledRefresh(waitingSince: waitingSince ?? now)
+        let since = waitingSince ?? CACurrentMediaTime()
+        let budget = 0.3 - (CACurrentMediaTime() - since)
+        if animator.isBusy, budget > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + min(max(animator.remaining, 0.016), budget)) { [self] in
+                runScheduledRefresh(waitingSince: since)
             }
             return
         }
