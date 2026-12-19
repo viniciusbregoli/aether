@@ -197,12 +197,25 @@ final class WindowManager {
         guard !refreshScheduled else { return }
         refreshScheduled = true
         // A short delay lets new windows finish setting their subrole before we classify them.
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
-            refreshScheduled = false
-            let follow = followFocusOnRefresh
-            followFocusOnRefresh = false
-            refresh(followFocus: follow)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in runScheduledRefresh(waitingSince: nil) }
+    }
+
+    /// A scan asks every app for its windows, tens of milliseconds on the main thread, and apps
+    /// answer slower while their windows move. Run during a glide, it freezes the glide for a few
+    /// frames, so it waits for the glide to end. The wait is capped at 0.3 s so the scan after a
+    /// workspace switch still lands inside `switchSettleSeconds`.
+    private func runScheduledRefresh(waitingSince: CFTimeInterval?) {
+        let now = CACurrentMediaTime()
+        if animator.isBusy, now - (waitingSince ?? now) < 0.3 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(animator.remaining, 0.016)) { [self] in
+                runScheduledRefresh(waitingSince: waitingSince ?? now)
+            }
+            return
         }
+        refreshScheduled = false
+        let follow = followFocusOnRefresh
+        followFocusOnRefresh = false
+        refresh(followFocus: follow)
     }
 
     private func updateMouseMonitor() {
