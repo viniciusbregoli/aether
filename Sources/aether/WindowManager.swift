@@ -38,6 +38,11 @@ final class WindowManager {
     /// Dwindle split ratios, or a single master ratio or scrolling column width for those layouts.
     private var ratios: [Int: [CGFloat]] = [:]
     private var scrollOffsets: [Int: CGFloat] = [:]
+    /// The size below which a tiled window refused to shrink, zero on an axis where it never did.
+    private var minimums: [CGWindowID: CGSize] = [:]
+    /// Sizes windows kept when asked for less, until the next check confirms them, see `learnMinimums`.
+    private var refusedSizes: [CGWindowID: CGSize] = [:]
+    private var minimumCheck: DispatchWorkItem?
     private var fullscreen: Set<CGWindowID> = []
     /// Tiled windows that just appeared on a shown workspace, placed by the next layout without a glide.
     private var appeared: Set<CGWindowID> = []
@@ -367,6 +372,8 @@ final class WindowManager {
         nativeFullscreen.subtract(gone)
         for id in gone {
             floatingFrames[id] = nil
+            minimums[id] = nil
+            refusedSizes[id] = nil
             animator.cancel(id)
             reportedFrames[id] = nil
             windows[id]?.placement.cancel()
@@ -641,12 +648,12 @@ final class WindowManager {
         let name = config.workspaces[ws]
         switch layoutKind(of: ws) {
         case .dwindle:
-            return dwindle(count: ids.count, in: workArea(of: ws), gap: config.gapsInner(in: name), ratios: ratios[ws] ?? [], defaultRatio: config.dwindleSplitRatio)
+            return dwindle(count: ids.count, in: workArea(of: ws), gap: config.gapsInner(in: name), ratios: splitRatios(of: ws), defaultRatio: config.dwindleSplitRatio)
         case .accordion:
             let focused = lastFocus[ws].flatMap(ids.firstIndex(of:)) ?? 0
             return accordion(count: ids.count, focused: focused, in: workArea(of: ws), padding: config.accordionPadding)
         case .master:
-            return master(count: ids.count, in: workArea(of: ws), gap: config.gapsInner(in: name), ratio: ratios[ws]?.first ?? config.masterRatio)
+            return master(count: ids.count, in: workArea(of: ws), gap: config.gapsInner(in: name), ratio: masterRatio(of: ws))
         case .scrolling:
             // The view only moves when the focused column is not fully visible, so the offset is kept
             // between layouts. A focused floating window leaves it alone.
@@ -654,7 +661,7 @@ final class WindowManager {
             // window that can't be fully off-screen. Upgrade to parking them if that ever shows.
             let strip = scrolling(count: ids.count, focused: lastFocus[ws].flatMap(ids.firstIndex(of:)),
                                   offset: scrollOffsets[ws] ?? 0,
-                                  columnWidth: ratios[ws]?.first ?? config.scrollingColumnWidth,
+                                  columnWidth: columnWidth(of: ws),
                                   in: workArea(of: ws), gap: config.gapsInner(in: name))
             scrollOffsets[ws] = strip.offset
             return strip.frames
@@ -662,6 +669,29 @@ final class WindowManager {
     }
 
     private var tiledFrames: [CGRect] { tiledFrames(of: current) }
+
+    // The ratios in effect: the chosen ones, moved to respect the windows' minimum sizes. `ratios`
+    // keeps what the user chose, so it applies again once the window that needed the room is gone.
+
+    private func minimumSizes(in ws: Int) -> [CGSize] { tiled(in: ws).map { minimums[$0] ?? .zero } }
+
+    private func splitRatios(of ws: Int) -> [CGFloat] {
+        fittedRatios(ratios[ws] ?? [], minimums: minimumSizes(in: ws), in: workArea(of: ws),
+                     gap: config.gapsInner(in: config.workspaces[ws]), defaultRatio: config.dwindleSplitRatio)
+    }
+
+    private func masterRatio(of ws: Int) -> CGFloat {
+        let widths = minimumSizes(in: ws).map(\.width)
+        return fittedRatio(ratios[ws]?.first ?? config.masterRatio, first: widths.first ?? 0, second: widths.dropFirst().max() ?? 0,
+                           length: workArea(of: ws).width - config.gapsInner(in: config.workspaces[ws]))
+    }
+
+    private func columnWidth(of ws: Int) -> CGFloat {
+        let chosen = ratios[ws]?.first ?? config.scrollingColumnWidth
+        let area = workArea(of: ws).width
+        guard area > 0, let widest = minimumSizes(in: ws).map(\.width).max() else { return chosen }
+        return min(max(chosen, widest / area), 1)
+    }
 
     private func layoutKind(of ws: Int) -> Layout { layouts[ws] ?? config.defaultLayout(in: config.workspaces[ws]) }
 
@@ -688,7 +718,7 @@ final class WindowManager {
             // Fullscreen covers the whole visible frame, gaps included, so it shows on a lone window too.
             let full = screen(ws)
             for (id, frame) in zip(tiled(in: ws), tiledFrames(of: ws)) where id != dragging {
-                place(id, fullscreen.contains(id) ? full : frame, offset)
+                place(id, fullscreen.contains(id) ? full : accepted(frame, by: id), offset)
             }
             for id in workspaces[ws] where floating.contains(id) && fullscreen.contains(id) && !nativeFullscreen.contains(id) {
                 place(id, full, offset)
@@ -742,6 +772,58 @@ final class WindowManager {
         updateDim()
         updateTray()
         scheduleSave()
+        scheduleMinimumCheck()
+    }
+
+    /// `slot` at the size the window will really take. Asking for less again would glide the border
+    /// to a size the window never gets, on every layout.
+    private func accepted(_ slot: CGRect, by id: CGWindowID) -> CGRect {
+        let minimum = minimums[id] ?? .zero
+        return CGRect(origin: slot.origin, size: CGSize(width: max(slot.width, minimum.width), height: max(slot.height, minimum.height)))
+    }
+
+    private func scheduleMinimumCheck() {
+        minimumCheck?.cancel()
+        let check = DispatchWorkItem { [self] in learnMinimums() }
+        minimumCheck = check
+        // Some apps apply a new size a moment after AX accepted it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + animator.remaining + 0.15, execute: check)
+    }
+
+    /// AX doesn't tell a window's minimum size, so it is learned from windows that stay larger than
+    /// their slot. A window can also be larger because it resized itself, or is slow to answer, so
+    /// it is asked once more and only counts as refusing if the next check finds it unchanged.
+    private func learnMinimums() {
+        // Mouse-up lays out again, which brings the check back.
+        guard !isScreenLocked, NSEvent.pressedMouseButtons & 1 == 0 else { return }
+        guard !animator.isBusy else { return scheduleMinimumCheck() }
+        // Terminals round to whole character cells; taking that for a minimum would keep them from shrinking.
+        let tolerance: CGFloat = 20
+        let asked = refusedSizes
+        refusedSizes = [:]
+        var learned = false
+        for ws in shown.values where layoutKind(of: ws) != .accordion {
+            let ids = tiled(in: ws)
+            guard ids.count > 1 else { continue }
+            for (id, slot) in zip(ids, tiledFrames(of: ws)) where !fullscreen.contains(id) && !parked.contains(id) {
+                let target = accepted(slot, by: id)
+                guard let window = windows[id], let size = window.frame?.size else { continue }
+                let wide = size.width > target.width + tolerance, tall = size.height > target.height + tolerance
+                guard wide || tall else { continue }
+                guard let before = asked[id] else {
+                    refusedSizes[id] = size
+                    window.setFrame(target)
+                    continue
+                }
+                guard before == size else { continue }
+                var minimum = minimums[id] ?? .zero
+                if wide { minimum.width = size.width }
+                if tall { minimum.height = size.height }
+                minimums[id] = minimum
+                learned = true
+            }
+        }
+        if learned { layout() } else if !refusedSizes.isEmpty { scheduleMinimumCheck() }
     }
 
     /// Writing the state file is the slowest part of a layout (1-4 ms) and only matters for the
@@ -872,6 +954,8 @@ final class WindowManager {
             layouts[current] = nil
             ratios[current] = nil
             scrollOffsets[current] = nil
+            // A minimum can shrink (a sidebar closed, say); this measures it again.
+            for id in tiled { minimums[id] = nil }
             // Floating windows have no tile to go back to; they keep theirs until toggled.
             fullscreen.subtract(tiled)
             layout()
@@ -1059,13 +1143,12 @@ final class WindowManager {
         guard let focused = focusedId, let index = ids.firstIndex(of: focused) else { return }
         switch currentLayout {
         case .dwindle:
-            ratios[current] = resized(ratios[current] ?? [], index: index, delta: delta, count: ids.count, in: workArea, gap: config.gapsInner(in: currentName), defaultRatio: config.dwindleSplitRatio)
+            ratios[current] = resized(splitRatios(of: current), index: index, delta: delta, count: ids.count, in: workArea, gap: config.gapsInner(in: currentName), defaultRatio: config.dwindleSplitRatio)
         case .master where ids.count > 1:
-            let ratio = ratios[current]?.first ?? config.masterRatio
-            ratios[current] = [resizedMasterRatio(ratio, index: index, delta: delta, count: ids.count, in: workArea, gap: config.gapsInner(in: currentName))]
+            ratios[current] = [resizedMasterRatio(masterRatio(of: current), index: index, delta: delta, count: ids.count, in: workArea, gap: config.gapsInner(in: currentName))]
         case .scrolling:
             // One width for every column of the workspace, so it survives windows closing and moving.
-            ratios[current] = [resizedColumnWidth(ratios[current]?.first ?? config.scrollingColumnWidth, delta: delta, in: workArea)]
+            ratios[current] = [resizedColumnWidth(columnWidth(of: current), delta: delta, in: workArea)]
         default:
             return
         }
@@ -1098,15 +1181,19 @@ final class WindowManager {
         let gap = config.gapsInner(in: config.workspaces[ws])
         switch layoutKind(of: ws) {
         case .dwindle:
-            ratios[ws] = dragged(ratios[ws] ?? [], index: index, to: frame, count: ids.count, in: area, gap: gap, defaultRatio: config.dwindleSplitRatio)
+            ratios[ws] = dragged(splitRatios(of: ws), index: index, to: frame, count: ids.count, in: area, gap: gap, defaultRatio: config.dwindleSplitRatio)
         case .master:
             // The divider is the master's right edge and every stack window's left edge.
             let delta = index == 0 ? frame.maxX - old.maxX : old.minX - frame.minX
-            ratios[ws] = [resizedMasterRatio(ratios[ws]?.first ?? config.masterRatio, index: index, delta: delta, count: ids.count, in: area, gap: gap)]
+            ratios[ws] = [resizedMasterRatio(masterRatio(of: ws), index: index, delta: delta, count: ids.count, in: area, gap: gap)]
         case .scrolling:
-            ratios[ws] = [resizedColumnWidth(ratios[ws]?.first ?? config.scrollingColumnWidth, delta: frame.width - old.width, in: area)]
+            ratios[ws] = [resizedColumnWidth(columnWidth(of: ws), delta: frame.width - old.width, in: area)]
         case .accordion:
             return
+        }
+        // Dragged below its known minimum, so the app takes less now.
+        if let minimum = minimums[id] {
+            minimums[id] = CGSize(width: min(minimum.width, frame.width), height: min(minimum.height, frame.height))
         }
         mouseResized = id
         for (other, target) in zip(ids, tiledFrames(of: ws)) where other != id && !fullscreen.contains(other) {
