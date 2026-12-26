@@ -108,6 +108,50 @@ let screen = CGRect(x: 0, y: 0, width: 1000, height: 600)
     #expect(abs(dwindle(count: 3, in: screen, gap: 10, ratios: up)[2].minY - frame.minY) < 0.001)
 }
 
+@Test func splitsGiveWindowsTheirMinimumSize() {
+    func frames(_ ratios: [CGFloat], _ minimums: [CGSize]) -> [CGRect] {
+        dwindle(count: minimums.count, in: screen, gap: 10, ratios: fittedRatios(ratios, minimums: minimums, in: screen, gap: 10))
+    }
+    let wide = CGSize(width: 400, height: 0)
+    // A first window squeezed below its minimum pushes the divider right, a last one pushes it left.
+    let first = frames([0.1], [wide, .zero])
+    #expect(abs(first[0].width - 400) < 0.001)
+    #expect(abs(first[1].minX - 410) < 0.001)
+    #expect(abs(frames([0.9], [.zero, wide])[1].width - 400) < 0.001)
+    // Dividers that already leave enough room stay put, and so does everything without minimums.
+    #expect(fittedRatios([0.5], minimums: [wide, wide], in: screen, gap: 10) == [0.5])
+    #expect(fittedRatios([0.1], minimums: [.zero, .zero], in: screen, gap: 10) == [0.1])
+}
+
+@Test func minimumSizesOfNestedSplitsAddUp() {
+    // 0 on the left, 1 top right, 2 bottom right: the right side needs the wider of the two, and
+    // the split between them respects their heights.
+    let minimums = [CGSize.zero, CGSize(width: 550, height: 0), CGSize(width: 300, height: 400)]
+    let ratios = fittedRatios([], minimums: minimums, in: screen, gap: 10)
+    let f = dwindle(count: 3, in: screen, gap: 10, ratios: ratios)
+    #expect(abs(f[1].width - 550) < 0.001)
+    #expect(abs(f[2].width - 550) < 0.001)
+    #expect(abs(f[2].height - 400) < 0.001)
+    #expect(!f[0].intersects(f[1]))
+    #expect(!f[1].intersects(f[2]))
+}
+
+@Test func minimumSizesHoldWhenAMovedDividerTurnsTheNextSplit() {
+    // Giving window 1 its 620 makes the right side wider than tall, so 1 and 2 sit side by side.
+    let minimums = [CGSize.zero, CGSize(width: 620, height: 0), CGSize(width: 200, height: 0)]
+    let f = dwindle(count: 3, in: screen, gap: 10, ratios: fittedRatios([], minimums: minimums, in: screen, gap: 10))
+    #expect(f[1].width > 619.999)
+    #expect(f[2].width > 199.999)
+    #expect(f[1].minY == f[2].minY)
+}
+
+@Test func minimumsThatDoNotFitShareTheSpace() {
+    #expect(fittedRatio(0.5, first: 900, second: 300, length: 1000) == 0.75)
+    // A window wanting everything still leaves its neighbor the smallest share a resize can.
+    #expect(fittedRatio(0.5, first: 2000, second: 0, length: 1000) == 0.9)
+    #expect(fittedRatio(0.5, first: 0, second: 0, length: 1000) == 0.5)
+}
+
 @Test func accordionPeeksNeighbours() {
     let f = accordion(count: 3, focused: 1, in: screen, padding: 30)
     #expect(f[0] == CGRect(x: 0, y: 0, width: 970, height: 600))

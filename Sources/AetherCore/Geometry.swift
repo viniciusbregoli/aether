@@ -69,6 +69,47 @@ public func dragged(_ ratios: [CGFloat], index: Int, to frame: CGRect, count: In
     return ratios
 }
 
+/// `ratios` with every divider moved as little as needed to give each window its minimum size, so a
+/// window that refuses to shrink takes the space from its neighbors instead of covering them.
+public func fittedRatios(_ ratios: [CGFloat], minimums: [CGSize], in rect: CGRect, gap: CGFloat, defaultRatio: CGFloat = 0.5) -> [CGFloat] {
+    guard minimums.count > 1, minimums.contains(where: { $0 != .zero }) else { return ratios }
+    var ratios = ratios + Array(repeating: defaultRatio, count: max(0, minimums.count - 1 - ratios.count))
+    var area = rect
+    for k in 0..<minimums.count - 1 {
+        let first = minimums[k]
+        // A moved divider can turn the splits after it the other way (stacked windows end up side
+        // by side), which needs another size, so measure again. It settles in a round or two.
+        for _ in 0..<4 {
+            let rest = minimumSize(minimums[(k + 1)...], in: split(area, gap: gap, ratio: ratios[k]).1, gap: gap, ratios: ratios[(k + 1)...])
+            let fitted = area.width >= area.height
+                ? fittedRatio(ratios[k], first: first.width, second: rest.width, length: area.width - gap)
+                : fittedRatio(ratios[k], first: first.height, second: rest.height, length: area.height - gap)
+            if fitted == ratios[k] { break }
+            ratios[k] = fitted
+        }
+        area = split(area, gap: gap, ratio: ratios[k]).1
+    }
+    return ratios
+}
+
+/// The size a dwindle of windows with these minimums needs.
+private func minimumSize(_ minimums: ArraySlice<CGSize>, in rect: CGRect, gap: CGFloat, ratios: ArraySlice<CGFloat>) -> CGSize {
+    guard let first = minimums.first else { return .zero }
+    guard minimums.count > 1, let ratio = ratios.first else { return first }
+    let rest = minimumSize(minimums.dropFirst(), in: split(rect, gap: gap, ratio: ratio).1, gap: gap, ratios: ratios.dropFirst())
+    return rect.width >= rect.height
+        ? CGSize(width: first.width + gap + rest.width, height: max(first.height, rest.height))
+        : CGSize(width: max(first.width, rest.width), height: first.height + gap + rest.height)
+}
+
+/// `ratio` moved as little as needed to give the two parts of `length` their minimums. When both
+/// don't fit they share the length in proportion to them. Stays within the limits of a resize.
+public func fittedRatio(_ ratio: CGFloat, first: CGFloat, second: CGFloat, length: CGFloat) -> CGFloat {
+    guard length > 0, first > 0 || second > 0 else { return ratio }
+    let fitted = first + second > length ? first / (first + second) : min(max(ratio, first / length), 1 - second / length)
+    return min(max(fitted, 0.1), 0.9)
+}
+
 /// Hyprland's master layout: the first window takes `ratio` of the width on the left, the rest
 /// share the right side's height equally.
 public func master(count: Int, in rect: CGRect, gap: CGFloat, ratio: CGFloat) -> [CGRect] {
