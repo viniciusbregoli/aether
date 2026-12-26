@@ -815,7 +815,11 @@ final class WindowManager {
                     window.setFrame(target)
                     continue
                 }
-                guard before == size else { continue }
+                guard before == size else {
+                    // Still settling: the next check confirms this size instead.
+                    refusedSizes[id] = size
+                    continue
+                }
                 var minimum = minimums[id] ?? .zero
                 if wide { minimum.width = size.width }
                 if tall { minimum.height = size.height }
@@ -1143,7 +1147,9 @@ final class WindowManager {
         guard let focused = focusedId, let index = ids.firstIndex(of: focused) else { return }
         switch currentLayout {
         case .dwindle:
-            ratios[current] = resized(splitRatios(of: current), index: index, delta: delta, count: ids.count, in: workArea, gap: config.gapsInner(in: currentName), defaultRatio: config.dwindleSplitRatio)
+            let effective = splitRatios(of: current)
+            let new = resized(effective, index: index, delta: delta, count: ids.count, in: workArea, gap: config.gapsInner(in: currentName), defaultRatio: config.dwindleSplitRatio)
+            ratios[current] = keepingChosen(ratios[current] ?? [], effective: effective, resized: new, defaultRatio: config.dwindleSplitRatio)
         case .master where ids.count > 1:
             ratios[current] = [resizedMasterRatio(masterRatio(of: current), index: index, delta: delta, count: ids.count, in: workArea, gap: config.gapsInner(in: currentName))]
         case .scrolling:
@@ -1176,25 +1182,29 @@ final class WindowManager {
         let ids = tiled(in: ws)
         guard let index = ids.firstIndex(of: id), let frame = windows[id]?.frame else { return }
         let old = tiledFrames(of: ws)[index]
-        guard abs(frame.width - old.width) >= 1 || abs(frame.height - old.height) >= 1 else { return }
+        guard abs(frame.width - old.width) >= 1 || abs(frame.height - old.height) >= 1 else { return lowerMinimum(of: id, to: frame.size) }
         let area = workArea(of: ws)
         let gap = config.gapsInner(in: config.workspaces[ws])
         switch layoutKind(of: ws) {
         case .dwindle:
-            ratios[ws] = dragged(splitRatios(of: ws), index: index, to: frame, count: ids.count, in: area, gap: gap, defaultRatio: config.dwindleSplitRatio)
+            let effective = splitRatios(of: ws)
+            let new = dragged(effective, index: index, to: frame, count: ids.count, in: area, gap: gap, defaultRatio: config.dwindleSplitRatio)
+            ratios[ws] = keepingChosen(ratios[ws] ?? [], effective: effective, resized: new, defaultRatio: config.dwindleSplitRatio)
         case .master:
             // The divider is the master's right edge and every stack window's left edge.
             let delta = index == 0 ? frame.maxX - old.maxX : old.minX - frame.minX
-            ratios[ws] = [resizedMasterRatio(masterRatio(of: ws), index: index, delta: delta, count: ids.count, in: area, gap: gap)]
+            // A drag of only the height leaves the chosen ratio alone.
+            if abs(delta) >= 1 {
+                ratios[ws] = [resizedMasterRatio(masterRatio(of: ws), index: index, delta: delta, count: ids.count, in: area, gap: gap)]
+            }
         case .scrolling:
-            ratios[ws] = [resizedColumnWidth(columnWidth(of: ws), delta: frame.width - old.width, in: area)]
+            if abs(frame.width - old.width) >= 1 {
+                ratios[ws] = [resizedColumnWidth(columnWidth(of: ws), delta: frame.width - old.width, in: area)]
+            }
         case .accordion:
             return
         }
-        // Dragged below its known minimum, so the app takes less now.
-        if let minimum = minimums[id] {
-            minimums[id] = CGSize(width: min(minimum.width, frame.width), height: min(minimum.height, frame.height))
-        }
+        lowerMinimum(of: id, to: frame.size)
         mouseResized = id
         for (other, target) in zip(ids, tiledFrames(of: ws)) where other != id && !fullscreen.contains(other) {
             guard let window = windows[other] else { continue }
@@ -1202,6 +1212,12 @@ final class WindowManager {
             if window.frame != target { window.setFrame(target) }
         }
         updateDim()
+    }
+
+    /// A window dragged below its known minimum takes less now.
+    private func lowerMinimum(of id: CGWindowID, to size: CGSize) {
+        guard let minimum = minimums[id] else { return }
+        minimums[id] = CGSize(width: min(minimum.width, size.width), height: min(minimum.height, size.height))
     }
 
     private func toggleFullscreen() {
