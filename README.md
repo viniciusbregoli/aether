@@ -160,6 +160,8 @@ Switch with `layout dwindle`, `layout accordion`, `layout master` or `layout scr
 
 Columns outside the screen keep their position on the strip. macOS may refuse to put a window fully off-screen and clamp it to the screen edge, so those columns can peek in at the sides until they are scrolled to.
 
+Apps have a minimum window size, and macOS doesn't tell other apps what it is. When a tiled window refuses to shrink into its tile, aether learns the size it stopped at and moves the dividers to make room, so the first time a window is squeezed too far it overlaps its neighbour for about half a second. Your chosen ratio is kept and applies again once that window is gone. If an app's minimum gets smaller later (a closed sidebar, say), drag the window's edge or use `reset-layout` to measure it again. In the master layout this covers the divider, not the heights in the stack, and windows whose minimums don't fit on the screen together still overlap.
+
 ### Native fullscreen
 
 A window in macOS fullscreen (the green button, or a video gone fullscreen) keeps its place in its workspace, as in AeroSpace. aether leaves it out of the layout while it is fullscreen, and switching to its workspace focuses it, which brings its fullscreen Space back. Switching away goes to the desktop even when the target workspace is empty. When the window leaves fullscreen it goes back to its workspace, also if you switched to another one during the exit animation.
