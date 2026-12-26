@@ -145,6 +145,29 @@ let screen = CGRect(x: 0, y: 0, width: 1000, height: 600)
     #expect(f[1].minY == f[2].minY)
 }
 
+@Test func dividerTurnsTheNextSplitWhenOnlyThatFits() {
+    // Stacked, 1 and 2 need a height of 710; side by side both get the full 600.
+    let minimums = [CGSize.zero, CGSize(width: 0, height: 400), CGSize(width: 0, height: 300)]
+    let f = dwindle(count: 3, in: screen, gap: 10, ratios: fittedRatios([], minimums: minimums, in: screen, gap: 10))
+    #expect(f[1].height == 600)
+    #expect(f[2].height == 600)
+    // No further than needed: the right side turns at a width of 600.
+    #expect(f[2].maxX - f[1].minX < 610)
+}
+
+@Test func resizingKeepsTheChoiceForDividersHeldByAMinimum() {
+    let chosen: [CGFloat] = [0.8, 0.5]
+    let effective = fittedRatios(chosen, minimums: [.zero, .zero, CGSize(width: 400, height: 0)], in: screen, gap: 10)
+    #expect(effective[0] < 0.6)
+    let new = resized(effective, index: 1, delta: 50, count: 3, in: screen, gap: 10)
+    let stored = keepingChosen(chosen, effective: effective, resized: new)
+    #expect(stored[0] == 0.8)
+    #expect(stored[1] == new[1])
+    #expect(stored[1] > 0.5)
+    // Without earlier choices the untouched dividers stay at the default.
+    #expect(keepingChosen([], effective: [], resized: [0.5, 0.6]) == [0.5, 0.6])
+}
+
 @Test func minimumsThatDoNotFitShareTheSpace() {
     #expect(fittedRatio(0.5, first: 900, second: 300, length: 1000) == 0.75)
     // A window wanting everything still leaves its neighbor the smallest share a resize can.
