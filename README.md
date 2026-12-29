@@ -74,6 +74,12 @@ Aether workspaces are independent of macOS Spaces. A parked window can still app
 
 ## Configuration
 
+| Layout | Appearance |
+| --- | --- |
+| ![Dwindle with 10 pt gaps and a 50 percent split](docs/layout.png) | ![Focused window border, gradient colors and inactive window dimming](docs/appearance.png) |
+
+These are the [built-in defaults](Sources/AetherCore/DefaultConfig.swift). To try wider gaps, open **Layout**, change **Between windows** and press **Cmd+S**. **Screen margins** controls the space at the edges of the display.
+
 Open **Aether > Settings…** to edit the global layout, appearance, motion, window behavior and workspace list. **Add running app** fills in a bundle ID. It lists menu bar apps too, but aether only manages windows while their app shows as a regular app, so an entry for one that stays a menu bar app has no effect. Press **Cmd+K** to search sections, **Cmd+S** to save and apply, or **Esc** to close. Outside a text field, **1** through **5** select sections and **?** shows shortcuts.
 
 **Apply** validates the configuration and writes only the edited options to the same TOML file used by the CLI. If another editor changed the file, **Reload** reads it again. Workspace list changes take effect on restart. Floating app preferences apply to newly detected windows. Custom key bindings, window rules, monitor assignments and per-workspace overrides remain in the file and are preserved by Settings.
