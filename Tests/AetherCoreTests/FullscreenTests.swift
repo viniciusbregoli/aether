@@ -16,6 +16,16 @@ import Testing
     #expect(keepsMissingWindow(onSomeSpace: true, inNativeFullscreen: false, elementAlive: false, elementDestroyed: false))
 }
 
+@Test func windowsOfAHiddenAppAreKeptUntilTheyClose() {
+    // Dropping them on Hide Others made Show All bring every window back on the current workspace.
+    #expect(keepsMissingWindow(onSomeSpace: true, inNativeFullscreen: false, appHidden: true, elementAlive: true, elementDestroyed: false))
+    #expect(keepsMissingWindow(onSomeSpace: false, inNativeFullscreen: false, appHidden: true, elementAlive: true, elementDestroyed: false))
+    // A hidden app slow to answer hasn't closed anything.
+    #expect(keepsMissingWindow(onSomeSpace: false, inNativeFullscreen: false, appHidden: true, elementAlive: false, elementDestroyed: false))
+    // Closed while the app was hidden: gone.
+    #expect(!keepsMissingWindow(onSomeSpace: true, inNativeFullscreen: false, appHidden: true, elementAlive: false, elementDestroyed: true))
+}
+
 @Test func focusHoldCoversALateFocusThenLetsGo() {
     var hold = FocusHold()
     hold.hold(2, until: 11)
