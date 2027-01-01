@@ -56,6 +56,9 @@ final class WindowManager {
     private var leftFullscreen = FocusHold()
     private var floating: Set<CGWindowID> = []
     private var parked: Set<CGWindowID> = []
+    /// Windows of hidden apps (cmd-H, Hide Others). They keep their place in their workspace, or
+    /// Show All would bring them all back on the current one; the tiling closes up meanwhile.
+    private var hidden: Set<CGWindowID> = []
     private var lastFocus: [Int: CGWindowID] = [:]
     private var observers: [pid_t: AXObserver] = [:]
     /// App notifications refused while the app was starting up, asked for again on each scan.
@@ -300,10 +303,16 @@ final class WindowManager {
         var incompleteApps: Set<String> = []
         var excludedAll: Set<CGWindowID> = []
         var exitedFullscreen: Set<CGWindowID> = []
+        var hiddenApps: Set<pid_t> = []
         for app in NSWorkspace.shared.runningApplications
-        where app.activationPolicy == .regular && !app.isHidden && app.processIdentifier != getpid() {
+        where app.activationPolicy == .regular && app.processIdentifier != getpid() {
             let pid = app.processIdentifier
             running.insert(pid)
+            // Its known windows are kept below as missing ones; new ones are picked up once it is shown.
+            if app.isHidden {
+                hiddenApps.insert(pid)
+                continue
+            }
             let axApp = AXUIElementCreateApplication(pid)
             observe(pid, axApp)
             let elements: [AXUIElement]? = axApp.get(kAXWindowsAttribute)
@@ -316,7 +325,10 @@ final class WindowManager {
                     continue
                 }
                 guard manageable else {
-                    excluded.insert(id)
+                    // AX calls the windows of a hidden app dialogs, which a scan can see before or
+                    // after `isHidden` changes. A known window is only out of sight then, so the
+                    // check for missing windows decides, unless it was minimized.
+                    if windows[id] == nil || element.get(kAXMinimizedAttribute) == true { excluded.insert(id) }
                     continue
                 }
                 if (element.get("AXFullScreen") as Bool?) == true {
@@ -348,6 +360,7 @@ final class WindowManager {
             }
             let element = window.ax.liveness
             guard keepsMissingWindow(onSomeSpace: onSomeSpace, inNativeFullscreen: nativeFullscreen.contains(id) || isFullscreen == true,
+                                     appHidden: hiddenApps.contains(window.pid),
                                      elementAlive: element.alive, elementDestroyed: element.destroyed) else { return false }
             if isFullscreen == true, nativeFullscreen.insert(id).inserted { animator.cancel(id) }
             return true
@@ -363,8 +376,10 @@ final class WindowManager {
 
         let gone = Set(windows.keys).subtracting(alive.keys)
         let now = ProcessInfo.processInfo.systemUptime
-        // Closed windows, and the windows of an app that quit: macOS now focuses some other app.
-        if gone.contains(where: { workspace(of: $0).map(shown.values.contains) == true }) { closedAt = now }
+        let nowHidden = Set(alive.values.filter { hiddenApps.contains($0.pid) }.map(\.id))
+        // Closed or hidden windows, and the windows of an app that quit: macOS now focuses some other app.
+        if gone.union(nowHidden.subtracting(hidden)).contains(where: { workspace(of: $0).map(shown.values.contains) == true }) { closedAt = now }
+        hidden = nowHidden
         for i in workspaces.indices { workspaces[i].removeAll(where: gone.contains) }
         parked.subtract(gone)
         floating.subtract(gone)
@@ -400,11 +415,11 @@ final class WindowManager {
         // window closes: focus must not drag the user there. An emptied workspace stays current.
         var ruleMoved: Set<CGWindowID> = []
         if let focused, let ws = workspace(of: focused), ws != current {
-            let hidden = !shown.values.contains(ws)
+            let offScreen = !shown.values.contains(ws)
             // An app aether is opening a window for may bring one of its others forward first.
             let opening = routes.contains { $0.bundleId == windows[focused]?.bundleId }
             if opening || holdsCloseFocus(on: focused, at: now, closedAt: closedAt, pointer: pointerFocused, switchedAt: switchedAt)
-                || hidden && (leftFullscreen.isHeld(focused, at: now) || isSwitchSettling(at: now, switchedAt: switchedAt)) {
+                || offScreen && (leftFullscreen.isHeld(focused, at: now) || isSwitchSettling(at: now, switchedAt: switchedAt)) {
                 ruleMoved.insert(focused)
             }
         }
@@ -466,7 +481,7 @@ final class WindowManager {
         if let focused, workspace(of: focused) == current { lastFocus[current] = focused }
         layout()
         // The app focused its new window, which is now parked.
-        if let focused, ruleMoved.contains(focused) { focus(windowToFocus(in: workspaces[current], remembered: lastFocus[current])) }
+        if let focused, ruleMoved.contains(focused) { focus(windowToFocus(in: unhidden(in: current), remembered: lastFocus[current])) }
     }
 
     private func opensWindowOnCmdN(_ pid: pid_t) -> Bool {
@@ -630,8 +645,13 @@ final class WindowManager {
 
     private var screenRect: CGRect { screen(current) }
 
+    /// Focusing a window of a hidden app would bring the app back, so only an explicit request does.
+    private func unhidden(in ws: Int) -> [CGWindowID] {
+        workspaces[ws].filter { !hidden.contains($0) }
+    }
+
     private func tiled(in ws: Int) -> [CGWindowID] {
-        workspaces[ws].filter { !floating.contains($0) && !nativeFullscreen.contains($0) }
+        workspaces[ws].filter { !floating.contains($0) && !nativeFullscreen.contains($0) && !hidden.contains($0) }
     }
 
     private var tiled: [CGWindowID] { tiled(in: current) }
@@ -720,11 +740,12 @@ final class WindowManager {
             for (id, frame) in zip(tiled(in: ws), tiledFrames(of: ws)) where id != dragging {
                 place(id, fullscreen.contains(id) ? full : accepted(frame, by: id), offset)
             }
-            for id in workspaces[ws] where floating.contains(id) && fullscreen.contains(id) && !nativeFullscreen.contains(id) {
+            for id in workspaces[ws] where floating.contains(id) && fullscreen.contains(id) && !nativeFullscreen.contains(id)
+                && !hidden.contains(id) {
                 place(id, full, offset)
             }
             for id in workspaces[ws] where floating.contains(id) && parked.contains(id) && !fullscreen.contains(id)
-                && !nativeFullscreen.contains(id) {
+                && !nativeFullscreen.contains(id) && !hidden.contains(id) {
                 guard let window = windows[id], !window.placement.pending else { continue }
                 window.placement.request(bundleId: window.bundleId, restoring: true, screen: { [self] in
                     guard !isScreenLocked, workspace(of: id) == ws, floating.contains(id), parked.contains(id),
@@ -918,7 +939,7 @@ final class WindowManager {
     private func updateDim() {
         guard config.dimInactive > 0, !isScreenLocked else { return dimmer.hideAll() }
         var frames: [CGWindowID: CGRect] = [:]
-        for id in dimTargets(in: shown.values.flatMap { workspaces[$0] }, focused: borderTarget, parked: parked.union(nativeFullscreen)) {
+        for id in dimTargets(in: shown.values.flatMap { workspaces[$0] }, focused: borderTarget, parked: parked.union(nativeFullscreen).union(hidden)) {
             let frame = animator.isAnimating(id) ? reportedFrames[id] : windows[id]?.frame
             if let frame { frames[id] = frame }
         }
@@ -1000,7 +1021,7 @@ final class WindowManager {
                     guard let window = windows[id] else { return nil }
                     return WindowInfo(id: id, workspace: names[ws], app: appName(window), bundleId: window.bundleId,
                                       title: window.ax.get(kAXTitleAttribute) ?? "", focused: id == focused,
-                                      visible: shown.values.contains(ws) && !parked.contains(id), floating: floating.contains(id))
+                                      visible: shown.values.contains(ws) && !parked.contains(id) && !hidden.contains(id), floating: floating.contains(id))
                 }
             })
         }
@@ -1239,7 +1260,7 @@ final class WindowManager {
 
     private func closeAllButFocused() {
         let focused = focusedId
-        for id in workspaces[current] where id != focused {
+        for id in unhidden(in: current) where id != focused {
             guard let button: AXUIElement = windows[id]?.ax.get(kAXCloseButtonAttribute) else { continue }
             AXUIElementPerformAction(button, kAXPressAction as CFString)
         }
@@ -1259,7 +1280,7 @@ final class WindowManager {
         current = ws
         switchedAt = ProcessInfo.processInfo.systemUptime
         layout(slide: visible ? 0 : slide)
-        focus(windowToFocus(in: workspaces[ws], preferred: target, remembered: lastFocus[ws]))
+        focus(windowToFocus(in: target.map(hidden.contains) == true ? workspaces[ws] : unhidden(in: ws), preferred: target, remembered: lastFocus[ws]))
     }
 
     /// With nothing to focus, aether takes focus itself so keys don't go to a parked window, and
@@ -1308,7 +1329,7 @@ final class WindowManager {
         if lastFocus[from] == id { lastFocus[from] = nil }
         lastFocus[ws] = id
         layout()
-        focus(windowToFocus(in: workspaces[current], remembered: lastFocus[current]))
+        focus(windowToFocus(in: unhidden(in: current), remembered: lastFocus[current]))
         if report { tray.report("Moved #\(id) to \(config.workspaces[ws])") }
     }
 

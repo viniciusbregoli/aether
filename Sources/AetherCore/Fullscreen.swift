@@ -1,11 +1,12 @@
 /// Whether a window missing from its app's AX window list is still there. AX only lists windows
 /// of the Spaces on screen, so one on another Space is out of sight, not closed. On the way in
 /// and out of a native fullscreen Space WindowServer can briefly put the window on no Space at
-/// all, so a fullscreen one counts as there while its AX element still answers.
-public func keepsMissingWindow(onSomeSpace: Bool, inNativeFullscreen: Bool, elementAlive: Bool, elementDestroyed: Bool) -> Bool {
+/// all, so a fullscreen one counts as there while its AX element still answers. The windows of a
+/// hidden app come back when it is shown again.
+public func keepsMissingWindow(onSomeSpace: Bool, inNativeFullscreen: Bool, appHidden: Bool = false, elementAlive: Bool, elementDestroyed: Bool) -> Bool {
     // A closed window stays on its Space through its close animation (about 0.3s); waiting for it
     // to leave keeps its tile empty that long. AX calls the element invalid as soon as it closes.
-    !elementDestroyed && (onSomeSpace || (inNativeFullscreen && elementAlive))
+    !elementDestroyed && (onSomeSpace || appHidden || (inNativeFullscreen && elementAlive))
 }
 
 /// Windows focus must not follow for a moment. macOS focuses a window once its fullscreen exit
