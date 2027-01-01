@@ -749,7 +749,7 @@ final class WindowManager {
                 guard let window = windows[id], !window.placement.pending else { continue }
                 window.placement.request(bundleId: window.bundleId, restoring: true, screen: { [self] in
                     guard !isScreenLocked, workspace(of: id) == ws, floating.contains(id), parked.contains(id),
-                          !nativeFullscreen.contains(id) else { return nil }
+                          !nativeFullscreen.contains(id), !hidden.contains(id) else { return nil }
                     return monitor(showing: ws)?.visible
                 }, live: { window.frame }, place: { [self] frame in
                     place(id, frame, offset)
@@ -1391,7 +1391,7 @@ final class WindowManager {
             }
             settingsWindow = SettingsWindow(editor: editor) { [unowned self] in
                 settingsWindow = nil
-                if NSApp.isActive, let previousFocus, workspace(of: previousFocus) == current {
+                if NSApp.isActive, let previousFocus, unhidden(in: current).contains(previousFocus) {
                     focus(previousFocus)
                 }
             }
